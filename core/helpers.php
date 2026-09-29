@@ -46,14 +46,41 @@ function isDebug() {
     if (defined('APP_DEBUG')) {
         return APP_DEBUG === true;
     }
-    return getConfig('debug_mode', 'false') === 'true';
+    // 注意：debug_mode 在库里存的是 '1'/'0'（见 admin/settings.php 的保存段与
+    // core/bootstrap.php 的 APP_DEBUG 判定），旧代码比较的是字符串 'true'，
+    // 导致这个函数永远返回 false —— 这里按实际存储值判断。
+    return getConfig('debug_mode', '0') === '1';
 }
 
 /**
  * URL重定向
  */
 function redirect($url) {
-    header('Location: ' . $url);
+    // 页面已经产生输出时，header() 会失败并报
+    // "Cannot modify header information - headers already sent"，跳转随之失效。
+    // 典型场景：后台插件/主题分发器先渲染了页头，被分发的 admin.php 才处理 POST 并跳转。
+    // 只要输出还在缓冲区里、尚未真正发给浏览器，就把缓冲丢弃，Location 仍然发得出去。
+    if (!headers_sent()) {
+        // 逐层丢弃缓冲；带上限防止遇到不可清除的缓冲层时打转
+        $guard = 20;
+        while (ob_get_level() > 0 && $guard-- > 0) {
+            if (!@ob_end_clean()) {
+                break;
+            }
+        }
+        header('Location: ' . $url);
+        exit;
+    }
+
+    // 兜底：输出确实已经发出去了（没有缓冲可清），改用 JS + meta refresh 跳转，
+    // 保证用户照样能到目标页，而不是停在一个渲染了一半的页面上。
+    $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    $jsUrl   = json_encode($url, JSON_UNESCAPED_SLASHES);
+    echo '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
+       . '<meta http-equiv="refresh" content="0;url=' . $safeUrl . '">'
+       . '</head><body><script>location.href=' . $jsUrl . ';</script>'
+       . '<p style="font-family:sans-serif;font-size:14px">正在跳转… <a href="' . $safeUrl . '">点击继续</a></p>'
+       . '</body></html>';
     exit;
 }
 
@@ -319,6 +346,50 @@ function getMaxBr(array $site): int {
 }
 
 /**
+ * 拆分站点标题为主标题 + 副标题（全站统一的标题策略）
+ * 规则：
+ *  - 按常见分隔符（空格、-、ー、|、｜、,、，、、）拆成前后两段；
+ *  - 有分隔符：较短的一段作为主标题(name)，较长的一段作为副标题(subtitle)，
+ *    同时兼容 "主标题 - 副标题" 与 "副标题 - 主标题" 两种写法；
+ *  - 无分隔符（或拆分后只有一段有效内容，如 "- XX导航"）：整段作为主标题，副标题为空；
+ *  - 两段等长时取前段为主标题；
+ *  - name 超 $nameMax（默认100）截断，subtitle 超 $subMax（默认200）截断。
+ * @return array{name:string, subtitle:string}
+ */
+function splitSiteTitle(string $rawTitle, int $nameMax = 100, int $subMax = 200): array
+{
+    $title = trim($rawTitle);
+    if ($title === '') {
+        return ['name' => '', 'subtitle' => ''];
+    }
+
+    $parts = preg_split('/[\s\-ー|｜,，、]+/u', $title, 2);
+    if (count($parts) < 2) {
+        return ['name' => mb_substr($title, 0, $nameMax), 'subtitle' => ''];
+    }
+
+    $p1 = trim($parts[0]);
+    $p2 = trim($parts[1] ?? '');
+    // 首尾分隔符导致某一段为空，不拆分
+    if ($p1 === '' || $p2 === '') {
+        $single = $p1 !== '' ? $p1 : $p2;
+        return ['name' => mb_substr($single, 0, $nameMax), 'subtitle' => ''];
+    }
+
+    // 短段 → 主标题，长段 → 副标题；等长取前段
+    if (mb_strlen($p1) <= mb_strlen($p2)) {
+        return [
+            'name'     => mb_substr($p1, 0, $nameMax),
+            'subtitle' => mb_substr($p2, 0, $subMax),
+        ];
+    }
+    return [
+        'name'     => mb_substr($p2, 0, $nameMax),
+        'subtitle' => mb_substr($p1, 0, $subMax),
+    ];
+}
+
+/**
  * 从网站标题中智能提取主标题
  * 支持 "主标题 - 副标题" 和 "副标题 - 主标题" 两种格式
  * 主标题通常在 6 个中文字符以内
@@ -348,3 +419,29 @@ function extractMainTitle(string $title): string {
     // 两部分都超过 6 字，截取第一部分前 6 字
     return mb_substr($part1, 0, 6);
 }
+
+/**
+ * 渲染一个模块（主题模板调用入口）
+ *
+ * 模块在后台「模块管理」创建并设置唯一标识（ident），主题在需要的位置调用即可：
+ *   <?php module('hot_sites'); ?>   // 输出「最热收录」模块
+ * 模块不存在或已禁用时静默不输出（不报错、不占位）。
+ *
+ * 等价写法：ModuleModel::render('hot_sites');
+ */
+function module(string $ident): void {
+    if (class_exists('ModuleModel')) {
+        ModuleModel::render($ident);
+    }
+}
+
+/**
+ * 渲染全部启用模块（按后台排序）
+ * 适合主题做「通用侧栏」这类不需要逐个挑模块的场景。
+ */
+function modules_all(): void {
+    if (class_exists('ModuleModel')) {
+        ModuleModel::renderAll();
+    }
+}
+

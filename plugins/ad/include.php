@@ -63,3 +63,8 @@ Plugin::registerHook('before_content', function () {
 Plugin::registerHook('after_content', function () {
     ad_render('after_content');
 });
+
+// ========== 后台「基础设置」页快捷入口（设置页见 admin.php） ==========
+Plugin::registerHook('admin_settings_links', function () {
+    echo '<a class="settings-tab" href="/admin/plugin.php?p=ad"><i class="ti ti-ad-2"></i> 广告设置</a>';
+});

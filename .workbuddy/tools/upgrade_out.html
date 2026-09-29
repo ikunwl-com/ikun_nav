@@ -1,0 +1,609 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>系统检测结果 - 懒人导航</title>
+    <link rel="stylesheet" href="/assets/css/tabler-icons.css">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Consolas', monospace; background: #0f172a; min-height: 100vh; padding: 20px; color: #e2e8f0; }
+        .container { max-width: 860px; margin: 0 auto; }
+
+        /* 顶部状态栏 */
+        .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+        .topbar .title { font-size: 18px; font-weight: 600; color: #f1f5f9; display: flex; align-items: center; gap: 8px; }
+        .topbar .title .icon { color: #6366f1; }
+        .topbar .actions { display: flex; gap: 8px; }
+        .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 500; transition: all .2s; border: none; cursor: pointer; }
+        .btn-primary { background: #6366f1; color: white; }
+        .btn-primary:hover { background: #5558e0; }
+        .btn-ghost { background: #1e293b; color: #94a3b8; border: 1px solid #334155; }
+        .btn-ghost:hover { background: #334155; }
+
+        /* 进度条 */
+        .progress-wrap { margin-bottom: 20px; }
+        .progress-bar { height: 6px; background: #1e293b; border-radius: 3px; overflow: hidden; }
+        .progress-fill { height: 100%; background: linear-gradient(90deg, #6366f1, #818cf8); border-radius: 3px; transition: width .3s ease; width: 0%; }
+        .progress-text { display: flex; justify-content: space-between; font-size: 12px; color: #64748b; margin-top: 6px; }
+
+        /* 检测终端 */
+        .terminal { background: #1e293b; border-radius: 12px; overflow: hidden; border: 1px solid #334155; }
+        .terminal-header { background: #334155; padding: 10px 16px; display: flex; align-items: center; gap: 8px; }
+        .terminal-header .dot { width: 12px; height: 12px; border-radius: 50%; }
+        .dot-red { background: #ef4444; }
+        .dot-yellow { background: #f59e0b; }
+        .dot-green { background: #22c55e; }
+        .terminal-header .label { font-size: 13px; color: #94a3b8; margin-left: 8px; }
+        .terminal-body { padding: 16px; max-height: 600px; overflow-y: auto; }
+        .terminal-body::-webkit-scrollbar { width: 6px; }
+        .terminal-body::-webkit-scrollbar-track { background: transparent; }
+        .terminal-body::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+
+        /* 检测项 */
+        .check-category { font-size: 12px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; padding: 12px 0 6px; border-top: 1px solid #334155; margin-top: 12px; }
+        .check-category:first-child { border-top: none; margin-top: 0; padding-top: 0; }
+        .check-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-size: 13px; line-height: 1.6; opacity: 0; transform: translateX(-8px); transition: all .3s ease; }
+        .check-row.visible { opacity: 1; transform: translateX(0); }
+        .check-row .status-icon { flex-shrink: 0; width: 20px; text-align: center; font-size: 14px; margin-top: 1px; }
+        .check-row .status-icon.checking { color: #64748b; }
+        .check-row .status-icon.ok { color: #22c55e; }
+        .check-row .status-icon.fixed { color: #f59e0b; }
+        .check-row .status-icon.warning { color: #f59e0b; }
+        .check-row .status-icon.error { color: #ef4444; }
+        .check-row .name { color: #cbd5e1; }
+        .check-row .detail { color: #64748b; font-size: 12px; }
+        .check-row .detail.error-text { color: #fca5a5; }
+        .check-row .detail.fixed-text { color: #fcd34d; }
+        .check-row .detail.warning-text { color: #fcd34d; }
+
+        /* 检查中动画 */
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .ti-spin { animation: spin 0.8s linear infinite; display: inline-block; }
+
+        /* 汇总卡片 */
+        .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 20px; opacity: 0; transition: opacity .4s; }
+        .summary.visible { opacity: 1; }
+        .summary-card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; text-align: center; }
+        .summary-card .num { font-size: 28px; font-weight: 700; }
+        .summary-card .label { font-size: 12px; color: #64748b; margin-top: 4px; }
+        .summary-card.ok .num { color: #22c55e; }
+        .summary-card.fixed .num { color: #f59e0b; }
+        .summary-card.warning .num { color: #f59e0b; }
+        .summary-card.error .num { color: #ef4444; }
+
+        .bottom-actions { display: flex; gap: 12px; justify-content: center; margin-top: 24px; opacity: 0; transition: opacity .4s; }
+        .bottom-actions.visible { opacity: 1; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="topbar">
+            <div class="title">
+                <i class="ti ti-health-recognition icon"></i>
+                系统检测结果
+            </div>
+            <div class="actions">
+                <a href="/install/upgrade_v2.php" class="btn btn-primary">
+                    <i class="ti ti-refresh"></i> 重新检测
+                </a>
+                <a href="/admin/" class="btn btn-ghost">
+                    <i class="ti ti-dashboard"></i> 返回后台
+                </a>
+            </div>
+        </div>
+
+        <div class="progress-wrap">
+            <div class="progress-bar">
+                <div class="progress-fill" id="progressFill"></div>
+            </div>
+            <div class="progress-text">
+                <span id="progressLabel">准备检测...</span>
+                <span id="progressCount">0 / 79</span>
+            </div>
+        </div>
+
+        <div class="terminal">
+            <div class="terminal-header">
+                <span class="dot dot-red"></span>
+                <span class="dot dot-yellow"></span>
+                <span class="dot dot-green"></span>
+                <span class="label">检测日志</span>
+            </div>
+            <div class="terminal-body" id="terminalBody">
+                                <div class="check-category">环境检查</div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">config.php 配置文件</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">install.lock 安装锁</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">数据库连接</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="当前版本 8.0.2">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">PHP 版本</span>
+                                        <span class="detail detail-text ">当前版本 8.0.2</span>
+                                    </div>
+                                                <div class="check-category">废弃插件清理</div>
+                                <div class="check-row" data-status="ok" data-detail="插件目录不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">plugins/rewrite</span>
+                                        <span class="detail detail-text ">插件目录不存在，无需清理</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="插件目录不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">plugins/sitemap</span>
+                                        <span class="detail detail-text ">插件目录不存在，无需清理</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="插件目录不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">plugins/friendlink</span>
+                                        <span class="detail detail-text ">插件目录不存在，无需清理</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="插件目录不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">plugins/appcenter</span>
+                                        <span class="detail detail-text ">插件目录不存在，无需清理</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="插件目录不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">plugins/submit</span>
+                                        <span class="detail detail-text ">插件目录不存在，无需清理</span>
+                                    </div>
+                                                <div class="check-category">日志权限</div>
+                                <div class="check-row" data-status="ok" data-detail="日志目录属主与权限正常（1 个日期目录）">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">data/logs</span>
+                                        <span class="detail detail-text ">日志目录属主与权限正常（1 个日期目录）</span>
+                                    </div>
+                                                <div class="check-category">应用中心配置迁移</div>
+                                <div class="check-row" data-status="ok" data-detail="无旧配置需要迁移">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">appcenter_*</span>
+                                        <span class="detail detail-text ">无旧配置需要迁移</span>
+                                    </div>
+                                                <div class="check-category">收录配置迁移</div>
+                                <div class="check-row" data-status="ok" data-detail="未发现 submit 插件遗留配置，无需迁移">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">submit_*</span>
+                                        <span class="detail detail-text ">未发现 submit 插件遗留配置，无需迁移</span>
+                                    </div>
+                                                <div class="check-category">废弃表清理</div>
+                                <div class="check-row" data-status="ok" data-detail="表不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_admin_logs</span>
+                                        <span class="detail detail-text ">表不存在，无需清理</span>
+                                    </div>
+                                                <div class="check-category">误建表清理</div>
+                                <div class="check-row" data-status="ok" data-detail="不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">{prefix}vip_tier</span>
+                                        <span class="detail detail-text ">不存在，无需清理</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="不存在，无需清理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">{prefix}level_title</span>
+                                        <span class="detail detail-text ">不存在，无需清理</span>
+                                    </div>
+                                                <div class="check-category">插件表命名统一</div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_users</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_user_meta</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_points_log</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_coin_log</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_checkin</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_follow</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_friend</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_favorite</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_site_claim</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_verify_code</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_pay_order</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_vip_tier</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="旧表不存在（全新安装或已迁移过），跳过">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_level_title</span>
+                                        <span class="detail detail-text ">旧表不存在（全新安装或已迁移过），跳过</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="13 张旧名表在库中 0 残留">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">旧名残留总检</span>
+                                        <span class="detail detail-text ">13 张旧名表在库中 0 残留</span>
+                                    </div>
+                                                <div class="check-category">核心表检测</div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_sites (站点主表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_api_keys (API开放接口密钥表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_api_rate_limit (API调用限流记录表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_categories (分类表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_site_features (推荐关系表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_settings (系统配置表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_admins (管理员账号表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_site_ratings (用户评分记录表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_deleted_ids (已删除站点ID回收队列)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_site_feedback (站点问题反馈表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_site_daily_stats (站点日统计表(趋势图数据源))</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_friendlinks (友情链接表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_blacklist (黑名单表)</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">nav_modules (模块表)</span>
+                                    </div>
+                                                <div class="check-category">核心模块系统</div>
+                                <div class="check-row" data-status="ok" data-detail="默认模块（main_nav / friend_links）均已存在，无需处理">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">默认模块补齐</span>
+                                        <span class="detail detail-text ">默认模块（main_nav / friend_links）均已存在，无需处理</span>
+                                    </div>
+                                                <div class="check-category">插件表检测</div>
+                                <div class="check-row" data-status="ok" data-detail="配置项完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">ad (广告管理)</span>
+                                        <span class="detail detail-text ">配置项完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="表和字段完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">article (文章发布)</span>
+                                        <span class="detail detail-text ">表和字段完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="配置项完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">auto-alt (图片自动ALT)</span>
+                                        <span class="detail detail-text ">配置项完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="配置项完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">auto-link (友链自动收录)</span>
+                                        <span class="detail detail-text ">配置项完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="配置项完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">dbtool (数据库备份)</span>
+                                        <span class="detail detail-text ">配置项完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="配置项完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">lightbox (图片灯箱)</span>
+                                        <span class="detail detail-text ">配置项完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="表和字段完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">multiuser (多用户系统（会员全家桶）)</span>
+                                        <span class="detail detail-text ">表和字段完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="表和字段完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">notify (邮箱通知)</span>
+                                        <span class="detail detail-text ">表和字段完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="配置项完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">vditor (Vditor 编辑器)</span>
+                                        <span class="detail detail-text ">配置项完整</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="表和字段完整">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">wormhole (虫洞联盟)</span>
+                                        <span class="detail detail-text ">表和字段完整</span>
+                                    </div>
+                                                <div class="check-category">多余配置清理</div>
+                                <div class="check-row" data-status="ok" data-detail="未发现已卸载插件/主题的残留配置">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">settings 设置表</span>
+                                        <span class="detail detail-text ">未发现已卸载插件/主题的残留配置</span>
+                                    </div>
+                                                <div class="check-category">配置键迁移</div>
+                                <div class="check-row" data-status="ok" data-detail="未发现旧版无前缀配置键，无需迁移">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">settings 设置表</span>
+                                        <span class="detail detail-text ">未发现旧版无前缀配置键，无需迁移</span>
+                                    </div>
+                                                <div class="check-category">HTML 转义修复</div>
+                                <div class="check-row" data-status="ok" data-detail="收录规则 / 广告代码 / 站点底部 HTML / 模块 HTML 均未发现被转义的实体，无需修复">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">HTML 源码字段</span>
+                                        <span class="detail detail-text ">收录规则 / 广告代码 / 站点底部 HTML / 模块 HTML 均未发现被转义的实体，无需修复</span>
+                                    </div>
+                                                <div class="check-category">模块类型迁移</div>
+                                <div class="check-row" data-status="ok" data-detail="没有使用已下线类型「分类宫格」的模块，无需迁移">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">分类宫格 → 导航分类列表</span>
+                                        <span class="detail detail-text ">没有使用已下线类型「分类宫格」的模块，无需迁移</span>
+                                    </div>
+                                                <div class="check-category">核心目录清理</div>
+                                <div class="check-row" data-status="ok" data-detail="目录干净，无残留旧文件">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">admin/</span>
+                                        <span class="detail detail-text ">目录干净，无残留旧文件</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="目录干净，无残留旧文件">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">core/</span>
+                                        <span class="detail detail-text ">目录干净，无残留旧文件</span>
+                                    </div>
+                                                <div class="check-category">本地文件检测</div>
+                                <div class="check-row" data-status="warning" data-detail="发现多余文件: nginx.htaccess, 懒人导航使用文档.url, 懒人导航演示站.url">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">根目录文件检查</span>
+                                        <span class="detail detail-text warning-text">发现多余文件: nginx.htaccess, 懒人导航使用文档.url, 懒人导航演示站.url</span>
+                                    </div>
+                                <div class="check-row" data-status="warning" data-detail="data\logs\20260920\admin_auth.log, data\logs\20260920\admin_setting.log, data\logs\20260920\api_5118.log, data\logs\20260920\api_tdk.log, data\logs\20260920\appcenter.log 等共 14 个文件">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">临时/垃圾文件扫描</span>
+                                        <span class="detail detail-text warning-text">data\logs\20260920\admin_auth.log, data\logs\20260920\admin_setting.log, data\logs\20260920\api_5118.log, data\logs\20260920\api_tdk.log, data\logs\20260920\appcenter.log 等共 14 个文件</span>
+                                    </div>
+                                <div class="check-row" data-status="warning" data-detail="plugins\multiuser\modules\_bootstrap.php">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">调试/测试文件检查</span>
+                                        <span class="detail detail-text warning-text">plugins\multiuser\modules\_bootstrap.php</span>
+                                    </div>
+                                                <div class="check-category">文件权限检测</div>
+                                <div class="check-row" data-status="ok" data-detail="数据目录 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">data</span>
+                                        <span class="detail detail-text ">数据目录 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="系统备份 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">data/backups</span>
+                                        <span class="detail detail-text ">系统备份 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="应用中心缓存与备份 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">data/appcenter</span>
+                                        <span class="detail detail-text ">应用中心缓存与备份 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="站点地图 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">data/sitemap</span>
+                                        <span class="detail detail-text ">站点地图 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="后台目录 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">admin</span>
+                                        <span class="detail detail-text ">后台目录 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="API接口 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">api</span>
+                                        <span class="detail detail-text ">API接口 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="静态资源 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">assets</span>
+                                        <span class="detail detail-text ">静态资源 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="核心代码 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">core</span>
+                                        <span class="detail detail-text ">核心代码 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="安装目录 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">install</span>
+                                        <span class="detail detail-text ">安装目录 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="插件目录 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">plugins</span>
+                                        <span class="detail detail-text ">插件目录 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="模板目录 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">templates</span>
+                                        <span class="detail detail-text ">模板目录 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="虫洞联盟 · 权限0777 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">wormhole</span>
+                                        <span class="detail detail-text ">虫洞联盟 · 权限0777 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="配置文件 · 权限0666 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">config.php</span>
+                                        <span class="detail detail-text ">配置文件 · 权限0666 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="安装锁定 · 权限0666 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">install.lock</span>
+                                        <span class="detail detail-text ">安装锁定 · 权限0666 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="跳转文件 · 权限0666 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">go.php</span>
+                                        <span class="detail detail-text ">跳转文件 · 权限0666 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                <div class="check-row" data-status="ok" data-detail="首页入口 · 权限0666 · 属主未知 · 进程Administrator · 可写">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name">index.php</span>
+                                        <span class="detail detail-text ">首页入口 · 权限0666 · 属主未知 · 进程Administrator · 可写</span>
+                                    </div>
+                                            </div>
+        </div>
+
+        <div class="summary" id="summary">
+            <div class="summary-card ok">
+                <div class="num">76</div>
+                <div class="label">通过</div>
+            </div>
+            <div class="summary-card fixed">
+                <div class="num">0</div>
+                <div class="label">已修复</div>
+            </div>
+            <div class="summary-card warning">
+                <div class="num">3</div>
+                <div class="label">警告</div>
+            </div>
+            <div class="summary-card error">
+                <div class="num">0</div>
+                <div class="label">错误</div>
+            </div>
+        </div>
+
+        <div class="bottom-actions" id="bottomActions">
+            <a href="/install/upgrade_v2.php" class="btn btn-primary">
+                <i class="ti ti-refresh"></i> 重新检测
+            </a>
+            <a href="/admin/" class="btn btn-ghost">
+                <i class="ti ti-dashboard"></i> 返回后台
+            </a>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            var rows = document.querySelectorAll('.check-row');
+            var total = rows.length;
+            var index = 0;
+            var progressFill = document.getElementById('progressFill');
+            var progressLabel = document.getElementById('progressLabel');
+            var progressCount = document.getElementById('progressCount');
+            var summary = document.getElementById('summary');
+            var bottomActions = document.getElementById('bottomActions');
+
+            var statusIcons = {
+                'ok': '<i class="ti ti-check" style="font-size:16px;"></i>',
+                'fixed': '<i class="ti ti-tools" style="font-size:14px;"></i>',
+                'warning': '<i class="ti ti-alert-triangle" style="font-size:14px;"></i>',
+                'error': '<i class="ti ti-x" style="font-size:16px;"></i>',
+            };
+
+            var statusLabels = {
+                'ok': '通过',
+                'fixed': '已修复',
+                'warning': '警告',
+                'error': '错误',
+            };
+
+            function revealNext() {
+                if (index >= total) {
+                    // 全部完成
+                    progressFill.style.width = '100%';
+                    progressLabel.textContent = '检测完成';
+                    progressCount.textContent = total + ' / ' + total;
+                    summary.classList.add('visible');
+                    setTimeout(function() {
+                        bottomActions.classList.add('visible');
+                    }, 200);
+                    return;
+                }
+
+                var row = rows[index];
+                var status = row.dataset.status;
+
+                // 先显示"正在检测..."
+                row.classList.add('visible');
+                progressLabel.textContent = '正在检测: ' + row.querySelector('.name').textContent;
+                progressCount.textContent = (index + 1) + ' / ' + total;
+                progressFill.style.width = ((index + 1) / total * 100) + '%';
+
+                // 短暂延迟后显示结果
+                setTimeout(function() {
+                    var iconEl = row.querySelector('.status-icon');
+                    iconEl.className = 'status-icon ' + status;
+                    iconEl.innerHTML = statusIcons[status] || statusIcons['ok'];
+
+                    index++;
+                    // 下一项
+                    setTimeout(revealNext, 80 + Math.random() * 120);
+                }, 150 + Math.random() * 200);
+            }
+
+            // 启动
+            setTimeout(revealNext, 300);
+        })();
+    </script>
+</body>
+</html>
+
+（结果页共 0 字节）

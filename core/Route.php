@@ -33,15 +33,6 @@ class Route
             case 'submit':
                 self::submit($route);
                 break;
-            case 'wormhole':
-                self::wormhole($route);
-                break;
-            case 'article_list':
-                self::articleList($route);
-                break;
-            case 'article':
-                self::articleDetail($route);
-                break;
             case 'sitemap':
                 self::sitemap($route);
                 break;
@@ -52,7 +43,14 @@ class Route
                 self::api($route);
                 break;
             default:
-                self::error(404, '页面不存在');
+                // 未匹配核心页面：交给插件认领（插件经 rewrite_routes 注册的自定义页面，
+                // 在此注册 route_dispatch 过滤器接管渲染；无人认领才 404）
+                // 注意：$route 必须包一层数组传入（Plugin::filter 第 3 参数是"附加参数数组"，
+                // 直接传 $route 会被展开成多个独立参数，回调拿到的 $route 就不是数组了）
+                $handled = Plugin::filter('route_dispatch', null, [$route]);
+                if ($handled === null || $handled === false || $handled === 0) {
+                    self::error(404, '页面不存在');
+                }
         }
     }
 
@@ -120,10 +118,7 @@ class Route
         $featuredSites  = $siteModel->getGlobalFeatured($featuredCount);
 
         $siteStats      = $siteModel->getStats();
-        $pluginWeight = Plugin::config('submit', 'show_weight', null);
-        $showWeight = ($pluginWeight !== null)
-            ? (int)($pluginWeight === '1')
-            : (int)($settings['show_weight'] ?? '1');
+        $showWeight  = (int)($settings['show_weight'] ?? '1');
         $ranking        = $siteModel->getRanking(15);
 
         // 首页TDK：优先用后台SEO设置，未设置时自动生成
@@ -187,8 +182,6 @@ class Route
         $totalPages = (int)ceil($total / max(1, $perPage));
 
         $showWeight  = (int)($settings['show_weight'] ?? '1');
-        $pluginWeight = Plugin::config('submit', 'show_weight', null);
-        if ($pluginWeight !== null) { $showWeight = (int)($pluginWeight === '1'); }
         $categories  = $catModel->getSidebarCategories();
 
         // TDK：优先用分类设置的SEO字段
@@ -228,8 +221,6 @@ class Route
         $related    = $siteModel->getRelatedSites((int)$site['category_id'], (int)$id, $perPage);
         $categories = $catModel->getSidebarCategories();
         $showWeight = (int)($settings['show_weight'] ?? 1);
-        $pluginWeight = Plugin::config('submit', 'show_weight', null);
-        if ($pluginWeight !== null) { $showWeight = (int)($pluginWeight === '1'); }
 
         // 获取评分统计
         $ratingStats = $siteModel->getRatingStats((int)$id);
@@ -280,7 +271,7 @@ class Route
         Theme::render('search', $data);
     }
 
-    /** 提交页 */
+    /** 提交页（核心自带功能：2026-09-20 起不再依赖 submit 插件，开关在后台「基础设置 → 收录设置」） */
     private static function submit(array $route): void
     {
         $catModel   = new CategoryModel();
@@ -290,16 +281,9 @@ class Route
         $settingsModel = new SettingsModel();
         $settings   = $settingsModel->loadAll();
 
-        // 提交开关：优先读取 submit 插件配置，兼容旧版 settings.enable_submit
-        $pluginEnable = Plugin::config('submit', 'enable_submit', null);
-        $enable     = ($pluginEnable !== null)
-            ? ($pluginEnable === '1')
-            : ($settingsModel->get('enable_submit', '1') === '1');
-        // 审核开关：优先读取 submit 插件配置，兼容旧版 settings.need_review
-        $pluginNeedReview = Plugin::config('submit', 'need_review', null);
-        $needReview = ($pluginNeedReview !== null)
-            ? ($pluginNeedReview === '1')
-            : ($settingsModel->get('need_review', '1') === '1');
+        // 提交开关 / 审核开关：核心设置项（enable_submit、need_review）
+        $enable     = setting('enable_submit', '1') === '1';
+        $needReview = setting('need_review', '1') === '1';
 
         $seoTitle    = '提交收录 - ' . ($settings['site_name'] ?? '');
         $seoDesc     = '提交您喜欢的网站到' . ($settings['site_name'] ?? '') . '，与更多用户分享优质资源';
@@ -309,99 +293,12 @@ class Route
         Theme::render('submit', $data);
     }
 
-    /** 虫洞联盟 */
-    private static function wormhole(array $route): void
-    {
-        $catModel = new CategoryModel();
-        $siteModel = new SiteModel();
-        $wormholeModel = new WormholeModel();
-        $settingsModel = new SettingsModel();
-
-        $settings = $settingsModel->loadAll();
-        $categories = $catModel->getSidebarCategories();
-        $siteStats = $siteModel->getStats();
-        $wormholeStats = $wormholeModel->getStats();
-        $members = $wormholeModel->getMembers();
-
-        $seoTitle = ($settings['site_name'] ?? '懒人导航') . ' - 虫洞联盟';
-        $seoDesc = '探索虫洞联盟，发现更多优质站点';
-        $seoKeywords = '虫洞联盟,网站导航,优质站点';
-
-        $data = compact('categories', 'siteStats', 'wormholeStats', 'members', 'settings', 'seoTitle', 'seoDesc', 'seoKeywords');
-        Theme::render('wormhole', $data);
-    }
-
-    /** 文章列表页 */
-    private static function articleList(array $route): void
-    {
-        // 检查文章插件是否启用
-        if (!Plugin::isEnabled('article')) {
-            self::error(404, '文章功能未开启');
-            return;
-        }
-
-        $page = $route['apage'] ?? 1;
-        $perPage = 10;
-
-        $articleModel = new ArticleModel();
-        $articles = $articleModel->getList($page, $perPage);
-        $total = $articleModel->count();
-        $totalPages = (int)ceil($total / max(1, $perPage));
-
-        $catModel = new CategoryModel();
-        $settingsModel = new SettingsModel();
-        $categories = $catModel->getSidebarCategories();
-        $settings = $settingsModel->loadAll();
-
-        $seoTitle = '文章 - ' . ($settings['site_name'] ?? '懒人导航');
-        $seoDesc = '最新文章资讯';
-        $seoKeywords = '文章,资讯';
-
-        $data = compact('articles', 'page', 'total', 'totalPages', 'perPage', 'categories', 'settings', 'seoTitle', 'seoDesc', 'seoKeywords');
-        Theme::render('article_list', $data);
-    }
-
-    /** 文章详情页 */
-    private static function articleDetail(array $route): void
-    {
-        // 检查文章插件是否启用
-        if (!Plugin::isEnabled('article')) {
-            self::error(404, '文章功能未开启');
-            return;
-        }
-
-        $id = (int)($route['id'] ?? 0);
-        if ($id <= 0) {
-            self::error(404, '文章不存在');
-            return;
-        }
-
-        $articleModel = new ArticleModel();
-        $article = $articleModel->getById($id);
-
-        if (!$article || $article['status'] !== 'published') {
-            self::error(404, '文章不存在或未发布');
-            return;
-        }
-
-        $articleModel->incrementViews($id);
-
-        $catModel = new CategoryModel();
-        $settingsModel = new SettingsModel();
-        $categories = $catModel->getSidebarCategories();
-        $settings = $settingsModel->loadAll();
-
-        $seoTitle = ($article['title'] ?? '文章') . ' - ' . ($settings['site_name'] ?? '懒人导航');
-        $seoDesc = mb_strimwidth(strip_tags($article['content'] ?? ''), 0, 150, '...');
-        $seoKeywords = $article['tags'] ?? '';
-
-        $data = compact('article', 'categories', 'settings', 'seoTitle', 'seoDesc', 'seoKeywords');
-        Theme::render('article_detail', $data);
-    }
-
     /** 网站地图 (sitemap.xml) */
     private static function sitemap(array $route): void
     {
+        // sitemap.xml / robots.txt 生成是核心 SEO 引擎（core/SitemapModel.php）能力；
+        // 后台管理入口为「基础设置 → 网站地图」标签页（/admin/settings.php?tab=sitemap），
+        // 引擎不随任何开关变化，避免损害站点 SEO
         $sitemap = new SitemapModel();
         $shard = $route['shard'] ?? 0;
 
@@ -432,10 +329,22 @@ class Route
     }
 
     /** 错误页 */
-    private static function error(int $code, string $message): void
+    /**
+     * 输出错误页并结束请求
+     *
+     * 这是唯一的对外出口：核心内部用 self::error()，插件在接管 route_dispatch 后
+     * 需要回 404 / 403 时调用 Route::abort()。以前插件拿不到这个能力（error() 是 private），
+     * 只能手写 http_response_code + Theme::render，容易和核心表现不一致。
+     */
+    public static function abort(int $code, string $message): void
     {
         http_response_code($code);
         $settings = (new SettingsModel())->loadAll();
         Theme::render('error', compact('code', 'message', 'settings'));
+    }
+
+    private static function error(int $code, string $message): void
+    {
+        self::abort($code, $message);
     }
 }

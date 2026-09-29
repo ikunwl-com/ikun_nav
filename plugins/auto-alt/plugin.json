@@ -1,9 +1,9 @@
 {
     "name": "auto-alt",
     "title": "图片自动ALT",
-    "version": "1.1",
+    "version": "1.3",
     "author": "懒人导航",
-    "description": "自动给没有 alt 属性的 <img> 标签补填站点名称或描述，提升 SEO 和无障碍访问。",
+    "description": "自动给没有 alt 属性的 <img> 标签补填站点名称或描述，提升 SEO 和无障碍访问。文章正文图片在服务端直接补齐标题，其余图片由前端脚本兜底。",
     "main_file": "include.php",
     "hooks": ["after_footer"],
     "builtin": true,

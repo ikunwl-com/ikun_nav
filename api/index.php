@@ -5,10 +5,11 @@
  */
 
 require_once __DIR__ . '/../core/bootstrap.php';
-require_once __DIR__ . '/../core/WormholeModel.php';
 require_once __DIR__ . '/../core/BlacklistModel.php';
-require_once __DIR__ . '/../core/AutoLinkModel.php';
 require_once __DIR__ . '/../core/ApiKeyModel.php';
+require_once __DIR__ . '/../core/ApiRoutes.php';
+// 注：虫洞模型（WormholeModel）、友链收录模型（AutoLinkModel）已迁入各自插件目录，
+// 插件启用时随 include.php 自动加载，核心不再直接依赖插件代码。
 
 
 // 错误处理：bootstrap 已根据 APP_DEBUG 设置了通用处理器，这里覆盖为 JSON 格式输出
@@ -75,24 +76,15 @@ if ($method === 'OPTIONS') {
 
 $endpoint = $_GET['endpoint'] ?? '';
 
-// 路由表：endpoint => [允许方法, handler函数名]
-$routes = [
-    'sites'      => ['GET', 'api_sites'],
-    'featured'   => ['GET', 'api_featured'],
-    'site'       => ['GET', 'api_site_detail'],
-    'search'     => ['GET', 'api_search'],
-    'submit'     => ['POST', 'api_submit'],
-    'click'      => ['POST', 'api_click'],
-    'fetch-tdk'  => ['POST', 'api_fetch_tdk'],
-    'update-meta'=> ['POST', 'api_update_meta'],
-    'wormhole'   => ['GET', 'api_wormhole_display'],
-    'wormhole.js'=> ['GET', 'api_wormhole_js'],
-    'wormhole-teleport'  => ['GET', 'api_wormhole_teleport'],
-    'wormhole-join'      => ['GET', 'api_wormhole_join'],
-    'rate'               => ['POST', 'api_rate'],
-    'feedback'           => ['POST', 'api_feedback'],
-    'auto-link'          => ['GET', 'api_auto_link'],
-];
+// 路由表：endpoint => [允许方法, handler函数名, 是否豁免CSRF]
+// 核心端点由 core/ApiRoutes.php 声明，插件端点由 api_routes 过滤器注册，
+// 本文件不再出现任何端点字面量。
+$routes = ApiRoutes::coreRoutes();
+
+// 插件端点由插件自己注册（api_routes 过滤器），核心不写死插件端点。
+// 例：wormhole 插件注册 wormhole / wormhole.js / wormhole-teleport / wormhole-join；
+//     auto-link 插件注册 auto-link。插件未启用时其端点自动不存在。
+$routes = Plugin::filter('api_routes', $routes);
 
 // ===== 开放 API（需要 API Key 鉴权） =====
 // 核心 open/* 接口与「已启用插件」声明的接口统一由 OpenApi 注册表（core/OpenApi.php）管理：
@@ -104,25 +96,13 @@ if (OpenApi::isOpen($endpoint)) {
     $routes = array_merge($routes, OpenApi::pluginRoutes());
 }
 
-// 插件守卫：某些 API 端点依赖特定插件，未启用时返回错误
-$pluginGuardedEndpoints = [
-    'wormhole'         => 'wormhole',
-    'wormhole.js'      => 'wormhole',
-    'wormhole-teleport'=> 'wormhole',
-    'wormhole-join'    => 'wormhole',
-    'auto-link'        => 'auto-link',
-    'submit'           => 'submit',
-];
+// 插件守卫：端点依赖某个插件时，由该插件自己声明（api_plugin_guards 过滤器），
+// 核心不维护「端点 => 插件」硬编码映射。未在表中的端点即无插件依赖。
+$pluginGuardedEndpoints = Plugin::filter('api_plugin_guards', []);
 
 if (isset($pluginGuardedEndpoints[$endpoint])) {
     $requiredPlugin = $pluginGuardedEndpoints[$endpoint];
     if (!Plugin::isEnabled($requiredPlugin)) {
-        // 对图片类 API（pixel tracking / GIF）返回透明 GIF 而非 JSON
-        if (in_array($endpoint, ['wormhole-join', 'auto-link'], true)) {
-            header('Content-Type: image/gif');
-            echo base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
-            exit;
-        }
         Security::jsonOutput(['success' => false, 'message' => '该功能对应的插件未启用'], 403);
     }
 }
@@ -140,18 +120,20 @@ if (!isset($routes[$endpoint])) {
     Security::jsonOutput(['success' => false, 'message' => '接口不存在'], 404);
 }
 
-[$allowedMethod, $handler] = $routes[$endpoint];
+$route = $routes[$endpoint];
+[$allowedMethod, $handler] = $route;
 
 if ($method !== $allowedMethod) {
     Security::jsonOutput(['success' => false, 'message' => '请求方法不允许'], 405);
 }
 
 // POST 接口 CSRF 校验（click/rate/feedback 除外，这些是公开 API）
+// 是否豁免由端点在路由表中声明（第三项 = true），此处不再写死端点名。
 // update-meta 需要 CSRF 校验以防止站点元数据被篡改
 // open/* 开放接口使用 API Key 鉴权，豁免 CSRF（由下方 API Key 校验保护）
-$csrfExempts = ['click', 'rate', 'feedback'];
-if ($method === 'POST' && !OpenApi::isOpen($endpoint) && !in_array($endpoint, $csrfExempts)) {
-    if ($endpoint === 'fetch-tdk' && !empty($_GET['internal'])) {
+if ($method === 'POST' && !OpenApi::isOpen($endpoint) && !($route[2] ?? false)) {
+    // 内部调用：以 HMAC 签名替代 CSRF（仅路由表声明 internal_sign 的端点可用）
+    if (($route[3] ?? false) && !empty($_GET['internal'])) {
         // 内部调用：使用 HMAC 签名验证而非简单 GET 参数
         $sign = $_SERVER['HTTP_X_INTERNAL_SIGN'] ?? '';
         $csrfToken = $_SESSION['csrf_token'] ?? '';
@@ -362,21 +344,16 @@ function api_search(): void
 function api_submit(): void
 {
     $settings = (new SettingsModel())->loadAll();
-    // 优先读取 submit 插件的启用配置，兼容旧版 settings.enable_submit
-    $pluginEnable = Plugin::config('submit', 'enable_submit', null);
-    $enableSubmit = ($pluginEnable !== null)
-        ? ($pluginEnable === '1')
-        : (($settings['enable_submit'] ?? '1') === '1');
+    // 提交开关：核心设置项 enable_submit（后台「基础设置 → 收录设置」）
+    $enableSubmit = setting('enable_submit', '1') === '1';
     if (!$enableSubmit) {
         Security::jsonOutput(['success' => false, 'message' => '当前暂停提交'], 403);
     }
 
     $ip = Security::getClientIP();
-    $pluginRate = Plugin::config('submit', 'rate_limit', null);
-    $rateLimit = ($pluginRate !== null)
-        ? (int)$pluginRate
-        : (int)($settings['rate_limit_submit'] ?? 5);
-    if ($rateLimit > 0 && !Security::rateLimit("submit:{$ip}", $rateLimit, 3600)) {
+    // 提交频率限制：填写 X = 每个IP每 X 分钟最多提交 1 次（间隔分钟），0=不限制
+    $intervalMin = (int)setting('submit_rate_limit', 5);
+    if ($intervalMin > 0 && !Security::rateLimit("submit:{$ip}", 1, $intervalMin * 60)) {
         Security::jsonOutput(['success' => false, 'message' => '提交过于频繁，请稍后再试'], 429);
     }
 
@@ -384,7 +361,8 @@ function api_submit(): void
     if (!$input) {
         $input = $_POST;
     }
-    $name = Security::cleanString($input['name'] ?? '');
+    $name = Security::cleanString($input['name'] ?? '', 100);
+    $subtitle = Security::cleanString($input['subtitle'] ?? '', 200);
     $url  = Security::safeUrl($input['url'] ?? '');
     $cat  = (int)($input['category_id'] ?? 0);
     $tags = Security::cleanTags($input['tags'] ?? '');
@@ -394,6 +372,13 @@ function api_submit(): void
     $br_mobile = (int)($input['br_mobile'] ?? 0);
     $br_360    = (int)($input['br_360'] ?? 0);
     $br_shenma = (int)($input['br_shenma'] ?? 0);
+
+    // 统一标题策略：副标题未单独填写且名称里混写了分隔符（如 "XX导航 - 专业资源站"）时自动拆分
+    if ($subtitle === '' && preg_match('/[\s\-ー|｜,，、]+/u', $name)) {
+        $split = splitSiteTitle($name);
+        $name = $split['name'];
+        $subtitle = $split['subtitle'];
+    }
 
     if (empty($name) || empty($url)) {
         Security::jsonOutput(['success' => false, 'message' => '名称和网址不能为空'], 400);
@@ -407,16 +392,72 @@ function api_submit(): void
         Security::jsonOutput(['success' => false, 'message' => '分类不存在'], 400);
     }
 
-    // 审核开关：优先读取 submit 插件配置，兼容旧版 settings.need_review
-    $pluginNeedReview = Plugin::config('submit', 'need_review', null);
-    $needReview = ($pluginNeedReview !== null)
-        ? ($pluginNeedReview === '1')
-        : (($settings['need_review'] ?? '1') === '1');
-    $status = $needReview ? 'pending' : 'published';
+    // 收录分类白名单（核心设置 submit_category_ids）：提交页的下拉框已按它过滤选项，
+    // 但后端必须再兜一次 —— 否则绕过页面直接调接口，就能把站点塞进未开放的分类。
+    $allowedCatsStr = trim((string)setting('submit_category_ids', ''));
+    if ($allowedCatsStr !== '') {
+        $allowedCats = [];
+        foreach (explode(',', $allowedCatsStr) as $cid) {
+            $cid = (int)trim($cid);
+            if ($cid > 0) {
+                $allowedCats[] = $cid;
+            }
+        }
+        if (!empty($allowedCats) && !in_array($cat, $allowedCats, true)) {
+            Security::jsonOutput(['success' => false, 'message' => '该分类未开放提交，请重新选择'], 400);
+        }
+    }
+
+    // 提交前置闸门：插件可一票否决（如 multiuser 的会员权限矩阵要求“某等级以上才能提交站点”）
+    $submitGate = Plugin::filter('site_submit_allow', ['allow' => true, 'reason' => ''], [[
+        'uid'         => class_exists('MultiUser') ? (int)MultiUser::id() : 0,
+        'ip'          => $ip,
+        'category_id' => $cat,
+    ]]);
+    if (empty($submitGate['allow'])) {
+        Security::jsonOutput([
+            'success' => false,
+            'message' => (string)($submitGate['reason'] !== '' ? $submitGate['reason'] : '您当前没有提交站点的权限'),
+        ], 403);
+    }
+
+    // 黑名单闸门：核心安全能力，IP 与域名任一命中即拒绝（含父域匹配）
+    // 以前「提交收录」这条链路漏了这一步 —— 黑名单只在虫洞/友链自动收录里生效。
+    $blScreen = BlacklistModel::screenRequest($ip, $url);
+    if (!empty($blScreen['blocked'])) {
+        Logger::log('security_blacklist', "提交收录被黑名单拦截 IP={$ip} url={$url} 原因={$blScreen['reason']}");
+        Security::jsonOutput(['success' => false, 'message' => $blScreen['message']], 403);
+    }
 
     $siteModel = new SiteModel();
+
+    // ========== 重复收录闸门 ==========
+    // 以前这条链路没有查重（只有 auto-link 插件自带），同一个域名可以反复提交进库。
+    // 现在按域名判重（www 互认、忽略协议/端口/末尾斜杠），开关 submit_dedup
+    // （后台「基础设置 → 收录设置」，默认开启）。
+    if (setting('submit_dedup', '1') === '1') {
+        $dup = $siteModel->findDuplicateSite($url);
+        if ($dup !== null) {
+            $dupName = trim((string)($dup['name'] ?? ''));
+            $message = !empty($dup['same_url'])
+                ? '该网址已提交过，请勿重复提交'
+                : '该域名已收录' . ($dupName !== '' ? "（{$dupName}）" : '') . '，请勿重复提交';
+            Logger::log('site_submit', "重复提交被拦截 IP={$ip} url={$url} 命中站点ID=" . (int)$dup['id']);
+            Security::jsonOutput([
+                'success'      => false,
+                'message'      => $message,
+                'duplicate_id' => (int)$dup['id'],
+            ], 409);
+        }
+    }
+
+    // 审核开关：核心设置项 need_review（后台「基础设置 → 收录设置」）
+    $needReview = setting('need_review', '1') === '1';
+    $status = $needReview ? 'pending' : 'published';
+
     $id = $siteModel->create([
         'name'         => $name,
+        'subtitle'     => $subtitle,
         'url'          => $url,
         'category_id'  => $cat,
         'description'  => $description,
@@ -495,12 +536,17 @@ function api_fetch_tdk(): void
     $tdk  = fetchLocalTDK($url);
     $meta = fetchMetaData($url);
 
+    // 统一标题策略：主/副标题拆好返回，前端分别填充表单
+    $titleSplit = splitSiteTitle($tdk['title'] ?? '');
+
     Security::jsonOutput([
         'success'     => true,
         'title'       => $tdk['title']       ?? '',
         'description' => $tdk['description'] ?? '',
         'keywords'    => $tdk['keywords']    ?? '',
         'icon'        => '',
+        'main_title'  => $titleSplit['name'],
+        'subtitle'    => $titleSplit['subtitle'],
         'br_pc'       => $meta['br_pc']      ?? 0,
         'br_mobile'   => $meta['br_mobile']  ?? 0,
         'br_360'      => $meta['br_360']     ?? 0,
@@ -534,34 +580,47 @@ function api_update_meta(): void
         Security::jsonOutput(['success' => false, 'message' => 'URL不能为空'], 400);
     }
 
-    if (!preg_match('/^https?:\/\//i', $url)) {
-        $url = 'https://' . $url;
-    }
-
-    // SSRF 防护
-    $host = parse_url($url, PHP_URL_HOST) ?: '';
-    if (empty($host) || Security::isInternalHost($host)) {
-        Security::jsonOutput(['success' => false, 'message' => '不允许的URL'], 400);
-    }
-
     $siteModel = new SiteModel();
     $site = $siteModel->getSite($siteId);
     if (!$site) {
         Security::jsonOutput(['success' => false, 'message' => '站点不存在'], 404);
     }
 
+    // ========== 安全：只刷新「站点自己登记的网址」 ==========
+    // 前端按钮传的本来就是当前站点的 url（templates/default/js/site.js），
+    // 但接口不能照单全收：否则任何人都能用 site_id=A + url=B（B 是他自己控制的站点）
+    // 让服务器去抓 B 的 TDK，再写回站点 A —— 等于可以任意篡改全站标题/描述/标签/权重。
+    // 所以一律以库里登记的网址为准，传入的 url 域名对不上就直接拒绝。
+    $targetUrl = trim((string)($site['url'] ?? ''));
+    if ($targetUrl === '') {
+        Security::jsonOutput(['success' => false, 'message' => '该站点未登记网址'], 400);
+    }
+    if (!preg_match('/^https?:\/\//i', $targetUrl)) {
+        $targetUrl = 'https://' . $targetUrl;
+    }
+    if (SiteModel::normalizeDomain($url) !== SiteModel::normalizeDomain($targetUrl)) {
+        Logger::log('site_submit', "update-meta 网址与站点不匹配，已拒绝 IP={$ip} site_id={$siteId} 传入url={$url} 站点url={$targetUrl}");
+        Security::jsonOutput(['success' => false, 'message' => '网址与站点不匹配，只能刷新该站点自己登记的网址'], 400);
+    }
+
+    // SSRF 防护（以库里的网址为准）
+    $host = parse_url($targetUrl, PHP_URL_HOST) ?: '';
+    if (empty($host) || Security::isInternalHost($host)) {
+        Security::jsonOutput(['success' => false, 'message' => '不允许的URL'], 400);
+    }
+
     // 复用统一的 fetchMetaData 获取 TDK + 权重
-    $meta = fetchMetaData($url);
+    $meta = fetchMetaData($targetUrl);
 
     $updateData = [];
 
-    // 更新 title（从目标站抓取，清理后作为 name）
+    // 更新 title（从目标站抓取，统一拆分为 主标题(name) + 副标题(subtitle)）
     if (!empty($meta['title'])) {
-        // 提取主标题：只取分隔符前的部分
-        $title = preg_split('/[\s\-ー|｜,，、]+/u', $meta['title'], 2);
-        $mainTitle = trim($title[0]);
-        if (!empty($mainTitle) && mb_strlen($mainTitle) <= 100) {
-            $updateData['name'] = Security::cleanString($mainTitle, 100);
+        $split = splitSiteTitle($meta['title']);
+        if (!empty($split['name'])) {
+            $updateData['name'] = Security::cleanString($split['name'], 100);
+            // 同步刷新副标题（站点标题变为无副标题时同样清空旧值）
+            $updateData['subtitle'] = Security::cleanString($split['subtitle'], 200);
         }
     }
 
@@ -601,6 +660,7 @@ function api_update_meta(): void
         'rank_updated' => isset($meta['br_pc']),
         'data' => [
             'title'       => $site['name'] ?? '',
+            'subtitle'    => $site['subtitle'] ?? '',
             'description' => $site['description'] ?? '',
             'keywords'    => tagsToKeywords(parseTags($site['tags'] ?? '[]')),
             'br_pc'       => (int)$site['br_pc'],
@@ -611,497 +671,29 @@ function api_update_meta(): void
     ]);
 }
 
-// ==================== 虫洞联盟 API ====================
-
 /**
- * GET /api/?endpoint=wormhole
- * 返回联盟成员站点列表（JSON，用于 /wormhole/ 页面展示）
+ * GET /api/?endpoint=go-event&type=out|close&id=123&url=...
+ * go.php 跳转页行为事件日志：用户点击「前往网站」(out) / 「关闭本页」(close)
+ * 仅写入 go_jump 日志频道用于分析，不重复计入站点点击统计（点击数由前端 /api/click 负责）
  */
-function api_wormhole_display(): void
+function api_go_event(): void
 {
-    header('Content-Type: application/json; charset=utf-8');
-    header('Access-Control-Allow-Origin: *');
+    $type = Security::cleanString($_GET['type'] ?? '', 10);
+    $id   = (int)($_GET['id'] ?? 0);
+    $url  = Security::cleanString($_GET['url'] ?? '', 150);
 
-    $wormhole = new WormholeModel();
-    $members  = $wormhole->getMembers();
-    Logger::log('wormhole_display', '获取联盟成员列表，共 ' . count($members) . ' 个站点');
-
-    $items = array_map(function ($m) {
-        $url = $m['url'] ?? '';
-        // 确保 URL 有协议头
-        if ($url !== '' && !preg_match('/^https?:\/\//i', $url)) {
-            $url = 'https://' . ltrim($url, '/');
-        }
-        // 解析标签
-        $tags = [];
-        if (!empty($m['tags'])) {
-            $tagsRaw = is_string($m['tags']) ? json_decode($m['tags'], true) : $m['tags'];
-            if (is_array($tagsRaw)) {
-                $tags = $tagsRaw;
-            }
-        }
-        return [
-            'name'        => $m['name'] ?? '',
-            'url'         => $url,
-            'domain'      => getDisplayDomain($url),
-            'title'       => $m['name'] ?? '',  // 站点名称作为标题
-            'description' => $m['description'] ?? '',  // 站点描述
-            'keywords'    => implode(',', $tags),  // 标签转为关键词
-        ];
-    }, $members);
-
-    echo json_encode(['success' => true, 'count' => count($items), 'data' => $items]);
-    exit;
-}
-
-/**
- * GET /api/?endpoint=wormhole.js
- * 返回虫洞联盟 JS 脚本
- * 功能：外站挂载后，在页面底部展示 12 个随机联盟站点
- */
-function api_wormhole_js(): void
-{
-    header('Content-Type: application/javascript; charset=utf-8');
-    header('Access-Control-Allow-Origin: *');
-
-    $settings = (new SettingsModel())->loadAll();
-    $siteUrl  = rtrim($settings['site_url'] ?? 'https://site.ikunwl.com', '/');
-
-    $apiUrl  = $siteUrl . '/api/?endpoint=wormhole-join';
-    $dataUrl = $siteUrl . '/api/?endpoint=wormhole';
-
-    $js = <<<'JS'
-(function(){
-    var d=document,
-        api='__API_URL__',
-        dataUrl='__DATA_URL__',
-        siteUrl='__SITE_URL__';
-
-    // 在同步阶段捕获脚本位置，否则异步回调后 currentScript 已失效
-    var _script=d.currentScript;
-
-    // ========== 自动上报（加入联盟）==========
-    // 通过 fetch 访问加入接口，触发 Referer 上报
-    try {
-        var apiUrl = api;
-        var ref = encodeURIComponent(window.location.href || '');
-        apiUrl += (apiUrl.indexOf('?') > -1 ? '&' : '?') + 'ref=' + ref;
-        // 使用 no-cors 模式，无需等待响应
-        fetch(apiUrl, {mode: 'no-cors', referrerPolicy: 'no-referrer-when-downgrade'}).catch(function(){});
-    } catch(e) {}
-
-    // ========== 获取联盟成员并渲染 ==========
-    function init(){
-        if(!d.body)return;
-        fetch(dataUrl)
-            .then(function(r){return r.json();})
-            .then(function(res){
-                if(!res.success||!res.data||!res.data.length)return;
-                var members=res.data;
-                // Fisher-Yates 随机打乱
-                for(var i=members.length-1;i>0;i--){
-                    var j=Math.floor(Math.random()*(i+1));
-                    var tmp=members[i];members[i]=members[j];members[j]=tmp;
-                }
-                // 截取前12个
-                var list=members.slice(0,12);
-
-                var box=d.createElement('div');
-                box.id='wormhole-panel';
-                box.style.cssText='padding:12px 0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
-
-                var title=d.createElement('div');
-                title.textContent='🚀 虫洞联盟 · 随机站点';
-                title.style.cssText='font-size:14px;color:#666;margin-bottom:10px;font-weight:500;padding-bottom:10px;border-bottom:1px solid #e0e0e0';
-                box.appendChild(title);
-
-                var listDiv=d.createElement('div');
-                listDiv.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
-
-                for(var k=0;k<list.length;k++){
-                    var m=list[k];
-                    var a=d.createElement('a');
-                    a.href=m.url||'#';
-                    a.target='_blank';
-                    a.rel='noopener nofollow';
-                    a.textContent=m.name||'未知';
-                    a.title=m.name||'';
-                    a.style.cssText='display:inline-block;padding:5px 12px;background:#fff;border:1px solid #e0e0e0;border-radius:4px;font-size:13px;color:#333;text-decoration:none;transition:all .2s';
-                    a.onmouseover=function(){this.style.borderColor='#4e73df';this.style.color='#4e73df';this.style.boxShadow='0 2px 6px rgba(78,115,223,.1)';};
-                    a.onmouseout=function(){this.style.borderColor='#e0e0e0';this.style.color='#333';this.style.boxShadow='none';};
-                    listDiv.appendChild(a);
-                }
-                box.appendChild(listDiv);
-
-                // 智能定位：优先插到 <script> 标签原本的位置（用户挂载处）
-                if (_script && _script.parentNode) {
-                    _script.parentNode.insertBefore(box, _script.nextSibling);
-                } else if (d.body.lastChild) {
-                    d.body.insertBefore(box, d.body.lastChild);
-                } else {
-                    d.body.appendChild(box);
-                }
-            }).catch(function(e){});
-    }
-
-    if(d.readyState==='loading'){
-        d.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
-})();
-JS;
-
-    $js = strtr($js, [
-        '__API_URL__'  => $apiUrl,
-        '__DATA_URL__' => $dataUrl,
-        '__SITE_URL__' => $siteUrl,
-    ]);
-    echo $js;
-    exit;
-}
-
-/**
- * GET /api/?endpoint=wormhole-teleport
- * 随机跳转到一个联盟站点
- * 支持参数:
- *   ref - 来源URL（JS/A-tag传入，用于自动加入联盟）
- *   action=redirect - 直接重定向到目标站点
- */
-function api_wormhole_teleport(): void
-{
-    $wormhole = new WormholeModel();
-    $member   = $wormhole->getRandomMember();
-
-    // 获取来源：优先使用 GET ref 参数（JS/A-tag），其次使用 HTTP_REFERER
-    $ref = $_GET['ref'] ?? '';
-    if (empty($ref)) {
-        $ref = $_SERVER['HTTP_REFERER'] ?? '';
-    }
-
-    // 检测 Referer，触发来源域名自动加入联盟
-    $refDomain = '';
-    if (!empty($ref)) {
-        $refDomain = Security::extractDomain($ref);
-        if ($refDomain && !Security::isInternalHost($refDomain)) {
-            // 全局 IP 屏蔽：开启后拒绝所有纯 IP 地址的自动加入
-            if (setting('block_all_ip', '0') === '1' && filter_var($refDomain, FILTER_VALIDATE_IP) !== false) {
-                $refDomain = ''; // 清空，跳过后续自动加入逻辑
-            }
-            // 黑名单拦截：IP 或域名命中则跳过自动加入逻辑
-            if ($refDomain) {
-                $blacklist = new BlacklistModel();
-                if ($blacklist->isBlocked(Security::getClientIP(), $refDomain)) {
-                    $refDomain = ''; // 清空，跳过后续自动加入逻辑
-                }
-            }
-        }
-        if ($refDomain && !Security::isInternalHost($refDomain)) {
-            // 异步触发加入逻辑（复用 wormhole-join 的处理）
-            $tbl = Database::table('sites');
-            $site = Database::queryOne(
-                "SELECT id, wormhole_status FROM {$tbl} WHERE url LIKE ? AND status IN ('published', 'pending') LIMIT 1",
-                ['%' . $refDomain . '%']
-            );
-
-            $wormholeEnabled = setting('wormhole_enable', '0') === '1';
-            if ($wormholeEnabled && $site) {
-                // 已收录站点：根据状态处理
-                if ($site['wormhole_status'] === 'none') {
-                    $wormholeNeedReview = setting('wormhole_need_review', '0') === '1';
-                    if ($wormholeNeedReview) {
-                        Database::execute(
-                            "UPDATE {$tbl} SET wormhole_status = 'pending', wormhole_joined_at = NOW(), wormhole_last_check = NOW(), wormhole_check_fail = 0, wormhole_source_domain = ? WHERE id = ?",
-                            [$refDomain, $site['id']]
-                        );
-                    } else {
-                        $wormhole->joinAuto((int)$site['id'], $refDomain);
-                    }
-                } elseif ($site['wormhole_status'] === 'auto') {
-                    $wormhole->markCheckPass((int)$site['id']);
-                }
-            } elseif ($wormholeEnabled && !$site) {
-                // 未收录：自动创建并加入（复用 wormhole-join 逻辑）
-                $catModel = new CategoryModel();
-                $matchedCatId = $catModel->matchCategoryByKeywords($refDomain);
-                if (!$matchedCatId) {
-                    $fallbackRaw = trim(setting('wormhole_fallback_category', '1'));
-                    $fallbackCat = null;
-                    if (ctype_digit($fallbackRaw)) {
-                        $fallbackCat = Database::queryOne("SELECT id FROM " . Database::table('categories') . " WHERE id = ?", [(int)$fallbackRaw]);
-                    }
-                    if (!$fallbackCat) {
-                        $fallbackCat = Database::queryOne("SELECT id FROM " . Database::table('categories') . " WHERE slug = ?", [$fallbackRaw]);
-                    }
-                    $matchedCatId = $fallbackCat ? (int)$fallbackCat['id'] : (int)(Database::queryOne("SELECT id FROM " . Database::table('categories') . " WHERE is_show = 1 ORDER BY sort_order LIMIT 1")['id'] ?? 1);
-                }
-
-                $siteModel = new SiteModel();
-                $wormholeNeedReview = setting('wormhole_need_review', '0') === '1';
-                $siteId = $siteModel->create([
-                    'name' => $refDomain,
-                    'url' => 'https://' . $refDomain,
-                    'category_id' => $matchedCatId,
-                    'status' => $wormholeNeedReview ? 'pending' : 'published',
-                    'submit_ip' => Security::getClientIP(),
-                ]);
-
-                if ($siteId > 0) {
-                    if ($wormholeNeedReview) {
-                        Database::execute("UPDATE {$tbl} SET wormhole_status = 'pending', wormhole_joined_at = NOW(), wormhole_last_check = NOW(), wormhole_check_fail = 0, wormhole_source_domain = ? WHERE id = ?", [$refDomain, $siteId]);
-                    } else {
-                        $wormhole->joinAuto((int)$siteId, $refDomain);
-                    }
-
-                    // 获取TDK + 权重（title/keywords 自动同步 name/tags，只更新 description 和权重）
-                    $meta = fetchMetaData('https://' . $refDomain);
-                    if (!empty($meta['description']) || isset($meta['br_pc'])) {
-                        $updateData = ['description' => Security::cleanString($meta['description'] ?? '', 200)];
-                        foreach (['br_pc','br_mobile','br_360','br_shenma'] as $bf) {
-                            if (isset($meta[$bf])) $updateData[$bf] = max(0, min(10, (int)$meta[$bf]));
-                        }
-                        $siteModel->update($siteId, $updateData);
-                    }
-                }
-            }
-        }
-    }
-
-    // 无成员或请求直接重定向
-    if (!$member) {
-        if (($_GET['action'] ?? '') === 'redirect') {
-            header('Location: ' . siteUrl());
-            exit;
-        }
-        header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['success' => false, 'message' => '暂无联盟站点']);
+    // 参数不合法直接静默返回，不产生日志
+    if ($id <= 0 || !in_array($type, ['out', 'close'], true)) {
+        http_response_code(204);
         exit;
     }
 
-    // 直接重定向模式（适合 A-tag 嵌入）
-    if (($_GET['action'] ?? '') === 'redirect') {
-        $target = $member['url'];
-        if (!preg_match('/^https?:\/\//i', $target)) {
-            $target = 'https://' . $target;
-        }
-        header('Location: ' . $target);
-        exit;
-    }
+    $actionName = $type === 'out' ? '出站' : '关闭';
+    $urlPart    = $url !== '' ? '，目标=' . $url : '';
+    Logger::log('go_jump', "[{$actionName}] id={$id}{$urlPart}，来源IP=" . Security::getClientIP());
 
-    // JSON 模式（适合 JS 调用）
-    header('Content-Type: application/json; charset=utf-8');
-    $wormhole->incrementClickOut((int)$member['id']);
-    echo json_encode([
-        'success' => true,
-        'url'     => $member['url'],
-        'name'    => $member['name'] ?? '',
-    ]);
+    http_response_code(204);
     exit;
-}
-
-/**
- * GET /api/?endpoint=wormhole-join&ref=xxx
- * 外站 JS 主动上报域名，触发自动加入联盟
- */
-function api_wormhole_join(): void
-{
-    header('Content-Type: image/gif');
-    echo base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
-
-    // 写日志的快捷函数（统一使用 Logger 系统）
-    $whLog = function(string $msg): void {
-        Logger::log('wormhole_join', $msg);
-    };
-
-    // 记录原始请求参数（仅保留关键信息，不过度暴露 POST 内容）
-    $refFromGet = $_GET['ref'] ?? '未提供';
-    $requestUri = $_SERVER['REQUEST_URI'] ?? 'N/A';
-    $whLog("[调试] 收到上报请求：ref={$refFromGet}，URI={$requestUri}");
-
-    $domain = !empty($_GET['ref']) ? Security::extractDomain($_GET['ref']) : '';
-
-    // 同时获取完整主机名（含 www/子域名），用于精确匹配避免子域名互相误判
-    $refUrl = $_GET['ref'] ?? '';
-    $parsed = parse_url($refUrl);
-    $rawHost = ($parsed['host'] ?? '') ?: ($parsed['path'] ?? '');
-    $rawHost = preg_replace('/:\d+$/', '', $rawHost);
-
-    $whLog("[上报] 解析来源：原始域名={$rawHost}，处理后域名={$domain}");
-
-    if (empty($domain) || Security::isInternalHost($domain)) {
-        $whLog('[拒绝] 域名为空或属于内网地址');
-        return;
-    }
-
-    // 过滤浏览器特殊伪协议（如 about:blank、javascript: 等）
-    $badSchemes = ['about', 'javascript', 'data', 'blob', 'file', 'chrome', 'moz-extension'];
-    foreach ($badSchemes as $scheme) {
-        if (stripos($domain, $scheme . ':') === 0 || stripos($rawHost, $scheme . ':') === 0) {
-            $whLog("[拒绝] 检测到非法伪协议：{$scheme}");
-            return;
-        }
-    }
-
-    // 全局 IP 屏蔽：开启后拒绝所有纯 IP 地址的自动收录
-    if (setting('block_all_ip', '0') === '1') {
-        if (filter_var($domain, FILTER_VALIDATE_IP) !== false) {
-            $whLog("[拒绝] 纯 IP 地址已被全局屏蔽：{$domain}");
-            return;
-        }
-    }
-
-    // 黑名单拦截：IP 或域名命中则静默忽略
-    $clientIp = Security::getClientIP();
-    $blacklist = new BlacklistModel();
-    if ($blacklist->isBlocked($clientIp, $domain)) {
-        $whLog("[拒绝] 命中黑名单（IP={$clientIp}，域名={$domain}）");
-        return;
-    }
-
-    // 先查找该域名是否已收录
-    $tbl = Database::table('sites');
-
-    // 计算需要匹配的 host 变体：www 和非 www 互相识别
-    $hostVariants = [$rawHost];
-    if (preg_match('/^www\./i', $rawHost)) {
-        $hostVariants[] = preg_replace('/^www\./i', '', $rawHost);
-    } else {
-        $hostVariants[] = 'www.' . $rawHost;
-    }
-
-    $likeClauses = [];
-    $likeParams = [];
-    foreach ($hostVariants as $h) {
-        $likeClauses[] = "url LIKE ?";
-        $likeParams[] = '%//' . $h . '%';
-    }
-    $site = Database::queryOne(
-        "SELECT id, wormhole_status, status FROM {$tbl} WHERE " . implode(' OR ', $likeClauses) . " LIMIT 1",
-        $likeParams
-    );
-    $whLog("[查询] 站点匹配结果（变体：" . implode(', ', $hostVariants) . "）：" . ($site ? "已收录（ID={$site['id']}，联盟状态={$site['wormhole_status']}）" : "未收录"));
-
-    // ========== 已收录站点 ==========
-    if ($site && in_array($site['status'], ['published', 'pending'])) {
-        // 已在联盟中（非 none）：忽略，仅更新检测时间
-        if ($site['wormhole_status'] !== 'none') {
-            if ($site['wormhole_status'] === 'auto') {
-                $wormhole = new WormholeModel();
-                $wormhole->markCheckPass((int)$site['id']);
-                $whLog("[加入] 该站点已是联盟成员，更新检测时间：{$domain}");
-            } else {
-                $whLog("[加入] 该站点状态为【{$site['wormhole_status']}】，无需重复处理：{$domain}");
-            }
-            return;
-        }
-
-        // 已收录但未加入联盟：直接加入
-        $whLog("[加入] 已收录但未加入联盟，正在处理：{$domain}");
-        $wormhole = new WormholeModel();
-        $wormholeNeedReview = setting('wormhole_need_review', '0') === '1';
-        if ($wormholeNeedReview) {
-            $sql = "UPDATE {$tbl} SET
-                    wormhole_status = 'pending',
-                    wormhole_joined_at = NOW(),
-                    wormhole_last_check = NOW(),
-                    wormhole_check_fail = 0,
-                    wormhole_source_domain = ?
-                    WHERE id = ?";
-            $result = Database::execute($sql, [$domain, (int)$site['id']]) > 0;
-            $whLog("[加入] 已设为待审核状态：{$domain}（" . ($result ? '成功' : '失败') . "）");
-        } else {
-            $result = $wormhole->joinAuto((int)$site['id'], $domain);
-            $whLog("[加入] 已直接加入联盟：{$domain}（" . ($result ? '成功' : '失败') . "）");
-        }
-        return;
-    }
-
-    // ========== 未收录站点：需要新建 ==========
-    // 频率限制：仅对新站点生效，优先读取 wormhole 插件配置
-    $pluginWhRate = Plugin::config('wormhole', 'rate_limit', null);
-    $rateLimit = ($pluginWhRate !== null)
-        ? (int)$pluginWhRate
-        : (int)setting('rate_limit_wormhole', 1);
-    if ($rateLimit > 0 && !Security::rateLimit("wormhole_join:{$domain}", $rateLimit, 3600)) {
-        $whLog("[加入] 触发频率限制（域名：{$domain}）");
-        return;
-    }
-
-    // 未收录则自动创建站点并加入联盟
-    if (!$site) {
-        $whLog("[加入] 未收录，正在自动创建站点并加入联盟：{$domain}");
-        $siteModel = new SiteModel();
-        $catModel = new CategoryModel();
-
-        // 智能分类匹配：先用域名匹配
-        $matchedCatId = $catModel->matchCategoryByKeywords($domain);
-        if (!$matchedCatId) {
-            $fallbackRaw = setting('wormhole_fallback_category', '1');
-            $fallbackRaw = trim($fallbackRaw);
-            $fallbackCat = null;
-            if (ctype_digit($fallbackRaw)) {
-                $fallbackCat = Database::queryOne("SELECT id FROM " . Database::table('categories') . " WHERE id = ?", [(int)$fallbackRaw]);
-            }
-            if (!$fallbackCat) {
-                $fallbackCat = Database::queryOne("SELECT id FROM " . Database::table('categories') . " WHERE slug = ?", [$fallbackRaw]);
-            }
-            $matchedCatId = $fallbackCat ? (int)$fallbackCat['id'] : (int)(Database::queryOne("SELECT id FROM " . Database::table('categories') . " WHERE is_show = 1 ORDER BY sort_order LIMIT 1")['id'] ?? 1);
-        }
-        $catId = $matchedCatId;
-
-        $wormholeNeedReview = setting('wormhole_need_review', '0') === '1';
-        $siteId = $siteModel->create([
-            'name' => $domain,
-            'url' => 'https://' . $domain,
-            'category_id' => $catId,
-            'status' => $wormholeNeedReview ? 'pending' : 'published',
-            'submit_ip' => Security::getClientIP(),
-        ]);
-
-        $whLog("[加入] 站点创建结果：{$domain}（ID={$siteId}）");
-
-        if ($siteId > 0) {
-            $wormhole = new WormholeModel();
-            $wormholeNeedReview = setting('wormhole_need_review', '0') === '1';
-            if ($wormholeNeedReview) {
-                Database::execute("UPDATE {$tbl} SET wormhole_status = 'pending', wormhole_joined_at = NOW(), wormhole_last_check = NOW(), wormhole_check_fail = 0, wormhole_source_domain = ? WHERE id = ?", [$domain, $siteId]);
-                $whLog("[加入] 已设为待审核状态：{$domain}");
-            } else {
-                $joinResult = $wormhole->joinAuto((int)$siteId, $domain);
-                $whLog("[加入] 已加入联盟：{$domain}（" . ($joinResult ? '成功' : '失败') . "）");
-            }
-
-        // 自动获取 TDK + 权重并更新
-        $meta = fetchMetaData('https://' . $domain);
-        if (!empty($meta['title']) || !empty($meta['description']) || isset($meta['br_pc']) || !empty($meta['keywords'])) {
-            $updateData = [];
-            if (!empty($meta['title'])) {
-                $mainTitle = extractMainTitle($meta['title']);
-                if (!empty($mainTitle)) {
-                    $updateData['name'] = Security::cleanString($mainTitle, 100);
-                }
-            }
-            if (!empty($meta['description'])) {
-                $updateData['description'] = Security::cleanString($meta['description'], 200);
-            }
-            if (!empty($meta['keywords'])) {
-                $keywords = array_slice(array_filter(array_map('trim', explode(',', $meta['keywords']))), 0, 10);
-                $updateData['tags'] = json_encode($keywords, JSON_UNESCAPED_UNICODE);
-            }
-            foreach (['br_pc','br_mobile','br_360','br_shenma'] as $bf) {
-                if (isset($meta[$bf])) $updateData[$bf] = max(0, min(10, (int)$meta[$bf]));
-            }
-            if (!empty($updateData)) {
-                $siteModel->update($siteId, $updateData);
-                $whLog("[加入] 已更新站点信息：标题/描述/标签/权重，{$domain}");
-            }
-        }
-        }
-        return;
-    }
-
-    Logger::log('wormhole_join', "站点查找结果：" . ($site ? "已收录（ID={$site['id']}，状态={$site['wormhole_status']}）" : "未收录"));
-    return;
 }
 
 // ==================== 评分 & 反馈 API ====================
@@ -1164,45 +756,6 @@ function api_feedback(): void
         Security::jsonOutput(['success' => true, 'message' => '反馈提交成功，我们会尽快处理']);
     } else {
         Security::jsonOutput(['success' => false, 'message' => '反馈提交失败'], 500);
-    }
-}
-
-// ==================== 友链自动收录 API ====================
-
-/**
- * GET /api/?endpoint=auto-link
- * 前台首页 JS 异步调用，检测 Referer 并自动收录友链站点
- * 返回 1x1 透明 GIF（类似 pixel tracking），避免 CORS 问题
- */
-function api_auto_link(): void
-{
-    // 返回透明 GIF 图片（pixel tracking 模式）
-    header('Content-Type: image/gif');
-    header('Cache-Control: no-store, no-cache, must-revalidate');
-    header('Pragma: no-cache');
-
-    // 输出 1x1 透明 GIF
-    echo base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
-
-    // 如果功能未开启，直接返回
-    if (setting('autolink_enable', '0') !== '1') {
-        return;
-    }
-
-    // 连接数据库后可能抛异常，静默处理
-    try {
-        $autoLink = new AutoLinkModel();
-        // 传入通过 URL 参数携带的原始来路（前台首页 JS 已预筛选）
-        $refererOverride = $_GET['ref'] ?? '';
-        $result = $autoLink->process($refererOverride);
-
-        // 仅记录有意义的日志（跳过 no_referer / self / search_engine）
-        $skipLog = ['no_referer', 'self', 'search_engine', 'disabled'];
-        if (!in_array($result['action'], $skipLog, true)) {
-            Logger::log('autolink', "[{$result['action']}] {$result['message']} IP=" . Security::getClientIP());
-        }
-    } catch (Throwable $e) {
-        Logger::log('autolink', '自动收录异常：' . $e->getMessage());
     }
 }
 
@@ -1434,6 +987,7 @@ function formatSite(array $site): array
     return [
         'id'         => (int)$site['id'],
         'name'       => $site['name'],
+        'subtitle'   => $site['subtitle'] ?? '',
         'url'        => $site['url'],
         'domain'     => getDisplayDomain($site['url']),
         'category_id' => (int)$site['category_id'],
@@ -1965,6 +1519,141 @@ function api_open_plugins(): void
 }
 
 /**
+ * GET /api/open/friendlinks
+ * 友情链接列表（核心自带功能，数据表 friendlinks）
+ */
+function api_open_friendlinks(): void
+{
+    $limit  = Security::int($_GET['limit'] ?? 50);
+    $limit  = max(1, min(200, $limit ?: 50));
+    $status = Security::enum($_GET['status'] ?? 'active', ['active', 'all'], 'active');
+
+    $model = new FriendlinkModel();
+    $rows = $status === 'all' ? $model->getAllLinks() : $model->getActiveLinks($limit);
+
+    $list = [];
+    foreach ($rows as $r) {
+        $list[] = [
+            'id'         => (int)($r['id'] ?? 0),
+            'name'       => (string)($r['name'] ?? ''),
+            'url'        => (string)($r['url'] ?? ''),
+            'icon'       => (string)($r['icon'] ?? ''),
+            'css_class'  => (string)($r['css_class'] ?? ''),
+            'sort_order' => (int)($r['sort_order'] ?? 0),
+            'status'     => (int)($r['status'] ?? 1),
+        ];
+    }
+
+    Security::jsonOutput([
+        'success' => true,
+        'code'    => 0,
+        'message' => 'ok',
+        'data'    => ['list' => $list, 'count' => count($list)],
+    ]);
+}
+
+/**
+ * 友链接口的字段清理（create / update 共用）
+ */
+function api_open_friendlink_fields(array $input): array
+{
+    $url = Security::cleanString($input['url'] ?? '', 500);
+    if ($url !== '' && !preg_match('#^(https?:)?/#i', $url)) {
+        $url = 'https://' . $url;
+    }
+    return [
+        'name'       => Security::cleanString($input['name'] ?? '', 100),
+        'url'        => $url,
+        'icon'       => Security::cleanString($input['icon'] ?? '', 500),
+        'css_class'  => Security::cleanString($input['css_class'] ?? '', 200),
+        'sort_order' => Security::int($input['sort_order'] ?? 0),
+        'status'     => isset($input['status']) ? ((int)$input['status'] === 1 ? 1 : 0) : 1,
+    ];
+}
+
+/**
+ * POST /api/open/friendlink/create
+ */
+function api_open_friendlink_create(): void
+{
+    $input = api_json_input();
+    $data  = api_open_friendlink_fields($input);
+
+    if ($data['name'] === '' || $data['url'] === '') {
+        Security::jsonOutput(['success' => false, 'code' => 40001, 'message' => 'name 与 url 不能为空'], 400);
+    }
+
+    $model = new FriendlinkModel();
+    $id = $model->create($data);
+
+    Security::jsonOutput([
+        'success' => true,
+        'code'    => 0,
+        'message' => '友链已创建',
+        'data'    => ['id' => $id],
+    ]);
+}
+
+/**
+ * POST /api/open/friendlink/update
+ */
+function api_open_friendlink_update(): void
+{
+    $input = api_json_input();
+    $id    = Security::int($input['id'] ?? 0);
+    if ($id <= 0) {
+        Security::jsonOutput(['success' => false, 'code' => 40001, 'message' => 'id 不能为空'], 400);
+    }
+
+    $model = new FriendlinkModel();
+    $old = $model->getById($id);
+    if (!$old) {
+        Security::jsonOutput(['success' => false, 'code' => 40401, 'message' => '友链不存在'], 404);
+    }
+
+    // 未传的字段沿用原值，避免必须传全量
+    $data = api_open_friendlink_fields($input);
+    foreach (['name', 'url', 'icon', 'css_class'] as $k) {
+        if (!array_key_exists($k, $input)) {
+            $data[$k] = (string)($old[$k] ?? '');
+        }
+    }
+    if (!array_key_exists('sort_order', $input)) {
+        $data['sort_order'] = (int)($old['sort_order'] ?? 0);
+    }
+    if (!array_key_exists('status', $input)) {
+        $data['status'] = (int)($old['status'] ?? 1);
+    }
+    if ($data['name'] === '' || $data['url'] === '') {
+        Security::jsonOutput(['success' => false, 'code' => 40001, 'message' => 'name 与 url 不能为空'], 400);
+    }
+
+    $model->update($id, $data);
+
+    Security::jsonOutput(['success' => true, 'code' => 0, 'message' => '友链已更新', 'data' => ['id' => $id]]);
+}
+
+/**
+ * POST /api/open/friendlink/delete
+ */
+function api_open_friendlink_delete(): void
+{
+    $input = api_json_input();
+    $id    = Security::int($input['id'] ?? 0);
+    if ($id <= 0) {
+        Security::jsonOutput(['success' => false, 'code' => 40001, 'message' => 'id 不能为空'], 400);
+    }
+
+    $model = new FriendlinkModel();
+    if (!$model->getById($id)) {
+        Security::jsonOutput(['success' => false, 'code' => 40401, 'message' => '友链不存在'], 404);
+    }
+    $model->delete($id);
+
+    Security::jsonOutput(['success' => true, 'code' => 0, 'message' => '友链已删除', 'data' => ['id' => $id]]);
+}
+
+/**
  * POST /api/open/submit - 发布 / 提交站点（API Key 受信凭证，默认直接发布）
  */
 function api_open_submit(): void
@@ -1990,7 +1679,32 @@ function api_open_submit(): void
         Security::jsonOutput(['success' => false, 'code' => 40001, 'message' => '分类不存在'], 400);
     }
 
+    // 黑名单闸门（与前台提交同一套规则：全局 IP 屏蔽 + IP 黑名单 + 域名黑名单含父域）
+    $ip = Security::getClientIP();
+    $blScreen = BlacklistModel::screenRequest($ip, $url);
+    if (!empty($blScreen['blocked'])) {
+        api_open_log("[开放API-发布] 被黑名单拦截 IP={$ip} url={$url} 原因={$blScreen['reason']}");
+        Security::jsonOutput(['success' => false, 'code' => 40301, 'message' => $blScreen['message']], 403);
+    }
+
     $siteModel = new SiteModel();
+
+    // 重复收录闸门：与前台提交同一套规则、同一个开关（submit_dedup，默认开启）
+    if (setting('submit_dedup', '1') === '1') {
+        $dup = $siteModel->findDuplicateSite($url);
+        if ($dup !== null) {
+            api_open_log("[开放API-发布] 重复被拦截 url={$url} 命中站点ID=" . (int)$dup['id']);
+            Security::jsonOutput([
+                'success'      => false,
+                'code'         => 40901,
+                'message'      => !empty($dup['same_url'])
+                    ? '该网址已存在，请勿重复发布'
+                    : '该域名已收录（站点ID=' . (int)$dup['id'] . '），请勿重复发布',
+                'duplicate_id' => (int)$dup['id'],
+            ], 409);
+        }
+    }
+
     $id = $siteModel->create([
         'name'        => $name,
         'url'         => $url,

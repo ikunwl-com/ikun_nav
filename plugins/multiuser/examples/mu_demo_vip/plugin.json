@@ -1,0 +1,17 @@
+{
+    "name": "mu_demo_vip",
+    "title": "【示例】会员扩展对接演示",
+    "version": "1.0",
+    "author": "multiuser 基座示例",
+    "description": "演示如何对接 multiuser 用户基座：注册送体验会员、用户中心加 Tab 与页面、概览/设置插槽、能力层 can 拦截、右上角菜单、后台加列/加操作/认领动作。默认位于 multiuser/examples 内不会被加载，需把整个 mu_demo_vip 文件夹复制到 plugins/ 目录后启用。仅作开发范例。",
+    "main_file": "include.php",
+    "hooks": [
+        "mu_after_register", "mu_center_tabs", "mu_render_page_demo_vip",
+        "mu_handle_post_demo_vip_save", "mu_center_overview", "mu_profile_sections",
+        "mu_user_can", "mu_account_menu",
+        "mu_admin_user_table_head", "mu_admin_user_table_row",
+        "mu_admin_user_row_actions", "mu_admin_action_demo_vip_grant", "mu_admin_sections"
+    ],
+    "tables": [],
+    "builtin": false
+}

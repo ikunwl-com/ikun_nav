@@ -187,7 +187,7 @@ adminHeader('仪表盘');
   <div class="info" style="margin:0;border-radius:0;">
     <i class="ti ti-file-text"></i>
     登录记录已迁移到本地文件日志，请自行查看 <code>data/logs/YYYYMMDD/admin_auth.log</code><br>
-    <a href="https://site.ikunwl.com/data/docs/#ch6" target="_blank" rel="noopener" style="color:#667eea;text-decoration:underline;">
+    <a href="https://site.ikunwl.com/data/docs/#ch7-2" target="_blank" rel="noopener" style="color:#667eea;text-decoration:underline;">
       <i class="ti ti-external-link"></i> 查看日志配置与说明文档
     </a>
   </div>

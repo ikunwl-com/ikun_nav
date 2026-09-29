@@ -18,7 +18,7 @@ class Security
         return $_SESSION['csrf_token'];
     }
 
-    /** CSRF Token 校验（滑动窗口：接受当前或上一个 token，兼容多标签页/后退按钮） */
+    /** CSRF Token 校验（会话期内令牌稳定；兼容多标签页/后退按钮/长驻 AJAX 页面） */
     public static function verifyCSRFToken(?string $token): bool
     {
         if (session_status() === PHP_SESSION_NONE) {
@@ -36,9 +36,10 @@ class Security
             Logger::log('security_csrf', "[CSRF校验失败] Token不匹配，IP=" . self::getClientIP());
             return false;
         }
-        // 验证成功后轮换 Token（防重放），同时保留旧 token 到滑动窗口
-        $_SESSION['csrf_token_previous'] = $current;
-        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        // 令牌在会话期间保持稳定（仅登录/新会话时由 generateCSRFToken 生成，不再随请求轮换）。
+        // CSRF 防护不依赖令牌轮换：跨站攻击者无法读取会话令牌，轮换反而会让
+        // 多标签页、后退缓存页面、以及"页面加载时只抓一次令牌"的 AJAX 页面
+        // （如应用中心 /admin 下的 fetch 调用）在其它请求轮换后突然失效。
         return true;
     }
 
@@ -66,6 +67,33 @@ class Security
     public static function eAttr($value): string
     {
         return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    }
+
+    /**
+     * 文本域（textarea）内容输出转义
+     *
+     * 用于把「原样保留 HTML 源码」的字段安全放进 <textarea>，例如
+     * 收录规则、页脚代码、统计代码、广告代码、模块 HTML。
+     *
+     * 模型：**文本框就是一份「HTML 源码编辑器」——存什么，就原样显示什么。**
+     * 所以这里固定 double_encode = true（整体转义一层）：
+     *   库中 <ol>       → 输出 &lt;ol&gt;              → 文本框显示 <ol>          （真标签）
+     *   库中 &lt;ol&gt;     → 输出 &amp;lt;ol&amp;gt;          → 文本框显示 &lt;ol&gt;        （刻意转义的文字）
+     *
+     * ⚠️ 曾经这里是 double_encode = false（"只编码一次"），那是个坑：
+     *    浏览器渲染 <textarea> 时会把实体解码一层，于是 double_encode=false 让
+     *    「库中 &lt;ol&gt;」和「库中 <ol>」在文本框里长得一模一样（都显示 <ol>），
+     *    文本框无法区分"真标签"和"站长想当文字显示的标签"。
+     *    再叠加保存端的解码，站长刻意写的 &lt;a href=…&gt; 会被还原成真链接 —— 就是那个
+     *    "填了转义文字，保存后变成真标签"的老 bug。
+     *    改为 true 之后文本框忠实还原源码，往返幂等，两种写法也能一眼分清。
+     *
+     * 配套：保存端 Security::normalizeHtml() **不再解码**（只做白名单清洗）。
+     * 历史脏数据由 install/upgrade_v2.php 的「HTML 转义修复」一次性迁移。
+     */
+    public static function eTextarea($value): string
+    {
+        return htmlspecialchars((string)$value, ENT_QUOTES | ENT_HTML5, 'UTF-8', true);
     }
 
     /**
@@ -478,7 +506,8 @@ class Security
         $html = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $html);
 
         // 白名单标签（允许 script 用于统计代码，但保留事件属性和协议过滤）
-        $allowed = '<a><img><div><span><p><br><strong><em><b><i><ul><ol><li><noscript><script>';
+        // 扩展标签支持 Vditor 等富文本编辑器输出的 h1-h6/blockquote/pre/code/table 等
+        $allowed = '<a><img><div><span><p><br><strong><em><b><i><ul><ol><li><noscript><script><h1><h2><h3><h4><h5><h6><blockquote><pre><code><table><thead><tbody><tr><td><th><hr><s><del><sup><sub><mark><figure><figcaption>';
         $html = strip_tags($html, $allowed);
 
         // 移除所有 on* 事件属性（onclick onload onerror 等）
@@ -499,6 +528,40 @@ class Security
         }
 
         return trim($html);
+    }
+
+    /**
+     * HTML 源码字段入库清洗（只做白名单清洗，**不做任何实体解码**）
+     *
+     * 用于后台「收录规则 / 广告代码 / 站点底部 HTML / 模块 HTML」这类
+     * 允许站长直接填 HTML 的输入框。
+     *
+     * 模型：**文本框 = HTML 源码编辑器**。站长写什么，库里就存什么，
+     * 前台再解释这份源码：
+     *   写 <ol><li>x</li></ol>       → 库里同样内容 → 前台渲染成真列表
+     *   写 &lt;ol&gt;                  → 库里同样内容 → 前台显示 "<ol>" 这行文字
+     * 两种写法各行其是，往返稳定（配合 Security::eTextarea() 的 double_encode=true）。
+     *
+     * ⚠️ 这里曾经会「先解码一层实体再清洗」，用来兜住老版本"保存时按实体写库"的
+     *    历史脏数据。但解码在保存端是错位的：它会把站长**刻意**写成
+     *    &lt;a href=…&gt; 的文字还原成真链接，于是前台凭空多出一个链接、
+     *    站长想展示的代码文字消失 —— 也就是"填了转义文本，保存后变成真标签"的老 bug。
+     *    代码块（<code>/<pre>）之外根本不区分"故意转义"和"历史脏数据"，
+     *    在保存端做这个判断没有可靠依据。
+     *
+     * 历史脏数据改由 install/upgrade_v2.php 的「HTML 转义修复」一次性迁移，
+     * 判据放在迁移里（只处理"整份内容都被转义、没有任何真标签"的值），
+     * 不在每次保存时反复猜。
+     *
+     * @param string|null $html      原始输入
+     * @param int         $maxLength 最大长度（0=不限制）
+     * @return string 清洗后的 HTML
+     */
+    public static function normalizeHtml(?string $html, int $maxLength = 0): string
+    {
+        if ($html === null) return '';
+
+        return self::cleanHtml($html, $maxLength);
     }
 
     /**

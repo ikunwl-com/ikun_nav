@@ -163,29 +163,25 @@ if ($msg) { adminAlert(getReviewMsg($msg), in_array($msg, ['error','csrf']) ? 'e
             </div>
           </td>
           <td class="text-sm-dim">
-            <?= empty($s['submit_email']) ? '<span style="color:#ccc;">-</span>' : Security::e($s['submit_email']) ?>
+            <?php /* 空值显示「未填写」而不是一个看不出所以然的 "-"：
+               站长据此能分清「提交者没留邮箱」和「系统没采集到」。 */ ?>
+            <?= empty($s['submit_email'])
+                ? '<span style="color:#b9c0c9;">未填写</span>'
+                : '<a href="mailto:' . Security::eAttr($s['submit_email']) . '" style="color:#4b5563;">' . Security::e($s['submit_email']) . '</a>' ?>
           </td>
           <td class="text-sm-dim"><?= Security::e(formatDate($s['created_at'])) ?></td>
           <td class="actions">
-            <form method="POST" style="display:inline;" onsubmit="return confirm('确定通过？')">
-              <input type="hidden" name="csrf_token" value="<?= Security::eAttr($csrfToken) ?>">
-              <input type="hidden" name="action" value="approve">
-              <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-              <button type="submit" class="btn btn-sm btn-success" title="通过"><i class="ti ti-check"></i></button>
-            </form>
-            <form method="POST" style="display:inline;" onsubmit="return confirm('确定拒绝？')">
-              <input type="hidden" name="csrf_token" value="<?= Security::eAttr($csrfToken) ?>">
-              <input type="hidden" name="action" value="reject">
-              <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-              <button type="submit" class="btn btn-sm btn-warning" title="拒绝"><i class="ti ti-x"></i></button>
-            </form>
+            <?php /* 行内按钮用 form="..." 关联到表格外的独立表单（见表格下方）：
+               HTML 不允许 form 嵌套，套在这里会被浏览器丢弃，
+               那样点行内按钮提交的其实是上面的批量表单 —— action 会取到最后一行的值（=delete），
+               表现就是「点通过，结果删掉了最后一条」。 */ ?>
+            <button type="submit" form="rowAct<?= (int)$s['id'] ?>" name="action" value="approve"
+                    class="btn btn-sm btn-success" title="通过" onclick="return confirm('确定通过？')"><i class="ti ti-check"></i></button>
+            <button type="submit" form="rowAct<?= (int)$s['id'] ?>" name="action" value="reject"
+                    class="btn btn-sm btn-warning" title="拒绝" onclick="return confirm('确定拒绝？')"><i class="ti ti-x"></i></button>
             <a href="/admin/sites.php?action=edit&id=<?= (int)$s['id'] ?>" class="btn btn-sm btn-secondary" title="编辑"><i class="ti ti-edit"></i></a>
-            <form method="POST" style="display:inline;" onsubmit="return confirm('确定删除？')">
-              <input type="hidden" name="csrf_token" value="<?= Security::eAttr($csrfToken) ?>">
-              <input type="hidden" name="action" value="delete">
-              <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
-              <button type="submit" class="btn btn-sm btn-danger" title="删除"><i class="ti ti-trash"></i></button>
-            </form>
+            <button type="submit" form="rowAct<?= (int)$s['id'] ?>" name="action" value="delete"
+                    class="btn btn-sm btn-danger" title="删除" onclick="return confirm('确定删除？')"><i class="ti ti-trash"></i></button>
           </td>
         </tr>
         <?php endforeach; ?>
@@ -198,6 +194,14 @@ if ($msg) { adminAlert(getReviewMsg($msg), in_array($msg, ['error','csrf']) ? 'e
       <button type="submit" name="batch_action" value="delete" class="btn btn-danger"><i class="ti ti-trash"></i> 批量删除</button>
     </div>
   </form>
+
+  <?php /* 行内操作表单：必须放在批量表单**外面**（HTML 不允许 form 嵌套，见上面按钮处的说明） */ ?>
+  <?php foreach ($sites as $s): ?>
+  <form id="rowAct<?= (int)$s['id'] ?>" method="POST" style="display:none">
+    <input type="hidden" name="csrf_token" value="<?= Security::eAttr($csrfToken) ?>">
+    <input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
+  </form>
+  <?php endforeach; ?>
 
   <!-- 分页 -->
   <?php if ($totalPages > 1): ?>

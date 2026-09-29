@@ -42,6 +42,14 @@ $info = Theme::getInfo($themeName);
 $pageTitle = ($info['title'] ?? $themeName) . ' - 主题设置';
 $currentPage = 'themes';
 
-adminHeader($pageTitle);
+// ========== 执行顺序：先让主题处理请求，再渲染页头 ==========
+// 与 admin/plugin.php 同因：主题 admin.php 也是「顶部处理 POST → redirect() → 下面输出 HTML」，
+// 先 adminHeader() 会让它的 redirect() 撞上 headers already sent。
+// 用输出缓冲接住主题页的输出，缓冲期间 header() 仍然可用，跳转才能正常生效。
+ob_start();
 require_once $adminFile;
+$themeContent = ob_get_clean();
+
+adminHeader($pageTitle);
+echo $themeContent;
 adminFooter();

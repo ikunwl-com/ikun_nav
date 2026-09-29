@@ -1,37 +1,28 @@
 <?php
 /**
  * 友链自动收录插件 - 数据库声明
- * 启用插件时自动创建 blacklist 表（如不存在）并写入默认配置
+ * 启用插件时写入默认配置
  *
- * 注意：blacklist 表由 wormhole 和 auto-link 两个插件共享，
- * 卸载时 Plugin::uninstall 会智能检查，仅当两个插件都卸载时才删表。
+ * blacklist 表属核心安全能力（install/do_install.php 与 upgrade_v2.php 声明，
+ * 由核心 BlacklistModel 读写），本插件直接调用，不再声明，避免卸载时误删。
+ *
+ * 配置键统一 plugin_auto-link_* 前缀（读写走 Plugin::config/setConfig）；
+ * 旧版无前缀键（autolink_enable 等）由 install/upgrade_v2.php 迁移。
+ * 注：插件名含连字符，键形如 plugin_auto-link_enable（Plugin::config 自动拼接）。
  */
 
 return [
-    // 独立表（与 wormhole 插件共享）
-    'tables' => [
-        'blacklist' => "CREATE TABLE IF NOT EXISTS `{prefix}blacklist` (
-            id INT PRIMARY KEY AUTO_INCREMENT,
-            type ENUM('ip','domain') NOT NULL COMMENT '屏蔽类型',
-            value VARCHAR(200) NOT NULL COMMENT '屏蔽值（IP或域名）',
-            remark VARCHAR(200) DEFAULT '' COMMENT '备注说明',
-            created_by INT DEFAULT 0 COMMENT '创建者管理员ID',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            status TINYINT DEFAULT 1 COMMENT '状态(1=启用,0=禁用)',
-            UNIQUE KEY uk_type_value (type, value),
-            INDEX idx_type (type),
-            INDEX idx_status (status)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
-    ],
+    // 独立表：无（blacklist 已下沉为核心安全能力，见头部说明）
+    'tables' => [],
 
     // 向已有表添加字段（无）
     'columns' => [],
 
-    // 默认配置项
+    // 默认配置项（plugin_ 前缀统一；旧版 autolink_* 无前缀键由升级脚本迁移）
     'config' => [
-        'autolink_enable'           => '0',
-        'autolink_need_review'      => '1',
-        'autolink_default_category' => '0',
-        'autolink_banned_words'     => '',
+        'plugin_auto-link_enable'           => '0',
+        'plugin_auto-link_need_review'      => '1',
+        'plugin_auto-link_default_category' => '0',
+        'plugin_auto-link_banned_words'     => '',
     ],
 ];

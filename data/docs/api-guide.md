@@ -4,7 +4,7 @@
 > 面向读者：需要对接导航站数据与功能的 **App / 小程序 / 网站 / 合作方开发**
 > 后台入口：管理后台 →「API 密钥」→ 创建 Key（可设置每分钟/每小时/每天调用上限）
 
-开放 API 统一以 `open/` 开头，覆盖：**查询**、**发布（提交站点）**、**编辑**、**删除**、**分类管理**，以及**内置插件数据接口**（文章、虫洞联盟、友情链接、蜘蛛来访等，插件启用后自动生效）。API Key 视为受信凭证，写接口可操作任意站点（等同后台能力），请只把 Key 交给可信的开发方。
+开放 API 统一以 `open/` 开头，覆盖：**查询**、**发布（提交站点）**、**编辑**、**删除**、**分类管理**，以及**内置接口**——其中友情链接为**核心自带**（始终可用），文章、虫洞联盟为**插件接口**（插件启用后自动生效）。API Key 视为受信凭证，写接口可操作任意站点（等同后台能力），请只把 Key 交给可信的开发方。
 
 ---
 
@@ -340,9 +340,14 @@ curl -X POST -H "X-API-Key: ak_xxx" -H "Content-Type: application/json" \
 
 ---
 
-## 7. 内置插件接口（启用插件后自动生效）
+## 7. 内置接口（核心自带 + 插件接口）
 
-插件接口同样需要 API Key。**插件停用时接口返回 `403 / 40301`**，启用后立即可用；可在后台「API 密钥」使用说明中看到已启用插件的实时清单与 curl 示例。
+接口同样需要 API Key。分两类：
+
+- **核心自带接口**（见 7.3 友链）：由 `core/OpenApi.php` 的 `coreEndpoints()` 声明，**不依赖任何插件，装上就有**，始终可用。
+- **内置插件接口**（7.1 文章、7.2 虫洞联盟）：插件**停用时返回 `403 / 40301`**，启用后立即可用。
+
+可在后台「API 密钥」使用说明中看到当前可用接口的实时清单与 curl 示例。
 
 ### 7.1 文章插件（article）
 
@@ -376,7 +381,9 @@ curl -X POST -H "X-API-Key: ak_xxx" -H "Content-Type: application/json" \
 | `open/wormhole/stats` | GET | 成员数量统计 |
 | `open/wormhole/random` | GET | 随机成员（limit，用于外站/小程序展示） |
 
-### 7.3 友情链接插件（friendlink）
+### 7.3 友情链接（核心自带，始终可用）
+
+友情链接自 v2 起并入核心程序自带功能，**不再是插件**，接口**不需要任何插件启用**即可调用。
 
 | 端点 | 方法 | 说明 |
 |---|---|---|
@@ -385,15 +392,56 @@ curl -X POST -H "X-API-Key: ak_xxx" -H "Content-Type: application/json" \
 | `open/friendlink/update` | POST | 编辑友链 |
 | `open/friendlink/delete` | POST | 删除友链 |
 
-### 7.4 蜘蛛来访插件（spider）
+### 7.3 插件作者：如何声明自己的开放接口
 
-| 端点 | 方法 | 说明 |
-|---|---|---|
-| `open/spider/stats` | GET | 来访汇总（range=today\|yesterday\|7\|30） |
-| `open/spider/trend` | GET | 近 30 天每日趋势 |
-| `open/spider/visits` | GET | 来访明细（page/limit/engine） |
+插件想给外部系统（App / 小程序 / 其他站点）提供接口，**不用改核心任何文件**，两步即可：
 
-> 插件机制：每个插件目录下可放 `api.php` 声明接口，启用即自动注册并出现在后台文档中（系统内置插件均已提供）。第三方插件开发者可参照 `plugins/article/api.php` 实现自己的开放接口。
+**第 1 步**：在 `plugin.json` 里显式声明 API 文件（不声明不会被加载）：
+
+```json
+{
+    "name": "myplugin",
+    "api_file": "api.php"
+}
+```
+
+**第 2 步**：插件目录下写 `api.php`，**必须返回一个纯数组**（不能是请求处理器、不能带 `exit`）：
+
+```php
+<?php
+if (!defined('APP_VERSION') || !class_exists('Database') || !class_exists('Plugin')) {
+    die('Forbidden');
+}
+
+function open_api_myplugin_list(): void
+{
+    $rows = Database::query("SELECT * FROM " . Database::table('my_table') . " WHERE status = 1");
+    Security::jsonOutput(['success' => true, 'code' => 0, 'message' => 'ok', 'data' => ['list' => $rows]]);
+}
+
+return [
+    [
+        'endpoint' => 'open/myplugin/list',      // 访问路径 /api/open/myplugin/list
+        'method'   => 'GET',
+        'handler'  => 'open_api_myplugin_list',
+        'group'    => '我的插件',
+        'title'    => '数据列表',
+        'desc'     => '一句话说明',
+        'params'   => 'page / limit',
+        'example'  => 'GET /api/open/myplugin/list?page=1',
+    ],
+];
+```
+
+约定：
+
+1. 所有 `open/*` 接口**默认需要 API Key**（后台「API 密钥」创建），`X-API-Key` 请求头 / `api_key` 参数 / POST JSON 字段三选一
+2. 插件**启用后接口自动注册**并出现在后台使用说明；**停用后访问返回 403（错误码 40301）**
+3. 处理器运行在 `api/index.php` 环境里：可用 `api_json_input()` 读 JSON 请求体、`Security::jsonOutput()` 输出、`api_open_log()` 写审计日志，以及 `Logger`、`Database`、各 Model
+4. `include.php` 在引导阶段已加载，处理器可以直接用里面定义的类与函数
+5. 处理器名建议带插件前缀（`open_api_myplugin_*`），避免多插件冲突
+6. 只做**前台内部 AJAX**（不走 API Key）的端点请注册 `api_routes` 钩子，别写进 `api.php` —— 两者用途不同，详见 [plugin-dev.md](plugin-dev.md)
+7. 核心自带接口（不依赖插件）的写法见 `core/OpenApi.php` 的 `coreEndpoints()`；插件参考实现见 `plugins/article/api.php`
 
 ---
 

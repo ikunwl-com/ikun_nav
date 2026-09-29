@@ -1,12 +1,13 @@
 {
     "name": "article",
     "title": "文章发布",
-    "version": "1.3",
+    "version": "1.5",
     "author": "懒人导航",
-    "description": "后台文章管理，前台显示文章列表和详情。支持 Markdown/HTML 内容、分类、标签。",
+    "description": "后台文章管理，前台显示文章列表和详情。支持 Markdown/HTML 内容、分类、标签；对接 multiuser 用户中心（用户投稿与稿件管理）。",
     "main_file": "include.php",
-    "hooks": ["sidebar_bottom", "before_footer"],
-    "tables": ["articles"],
+    "api_file": "api.php",
+    "hooks": ["sidebar_bottom", "before_footer", "article_editor_before", "article_editor_after", "mu_center_tabs", "mu_render_page_article_publish", "mu_render_page_article_manage", "mu_render_page_article_edit", "mu_handle_post_article_publish", "mu_handle_post_article_edit", "mu_handle_post_article_manage"],
+    "tables": ["articles", "article_attachments"],
     "schema_file": "schema.php",
     "builtin": true,
     "enabled": "0"

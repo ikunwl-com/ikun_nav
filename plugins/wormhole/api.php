@@ -6,7 +6,7 @@
  *   - 插件「启用」后，下方接口自动注册（/api/open/wormhole*，需 API Key）
  *   - 后台「API 密钥 - 使用说明」自动展示本文件的查询案例与使用说明
  *
- * 处理器依赖 WormholeModel（core/WormholeModel.php）。
+ * 处理器依赖 WormholeModel（plugins/wormhole/WormholeModel.php，随插件加载）。
  */
 
 if (!defined('APP_VERSION') || !class_exists('Database') || !class_exists('Plugin')) {

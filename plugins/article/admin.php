@@ -16,12 +16,14 @@ $msg = '';
 $msgType = 'success';
 
 // ========== POST 处理 ==========
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// 仅处理本文档负责的操作（create/update/delete）；
+// 其他操作（如设置页的 save_settings）不在此拦截，交由下方对应视图自行处理，
+// 否则保存请求会被无条件重定向回文章列表而丢失（bug 修复）。
+$action = $_POST['action'] ?? '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['create', 'update', 'delete'], true)) {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
         redirect('/admin/plugin.php?p=article&msg=csrf');
     }
-
-    $action = $_POST['action'] ?? '';
 
     switch ($action) {
         case 'create':
@@ -29,7 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $data = [
                 'title'   => $_POST['title'] ?? '',
                 'slug'    => $_POST['slug'] ?? '',
-                'content' => Security::cleanHtml($_POST['content'] ?? '', 0),
+                'content' => Security::normalizeHtml($_POST['content'] ?? '', 0),
                 'excerpt' => $_POST['excerpt'] ?? '',
                 'author'  => $_POST['author'] ?? '',
                 'category'=> $_POST['category'] ?? '',
@@ -179,7 +181,7 @@ if ($msg) { adminAlert($msg, $msgType); }
         <div class="form-group">
             <label>内容（支持 HTML）</label>
             <?php Plugin::hook('article_editor_before'); ?>
-            <textarea id="article-content" class="form-textarea" name="content" rows="15" style="font-family:monospace;" required><?= Security::e($editArticle['content'] ?? '') ?></textarea>
+            <textarea id="article-content" class="form-textarea" name="content" rows="15" style="font-family:monospace;" required><?= Security::eTextarea($editArticle['content'] ?? '') ?></textarea>
             <?php Plugin::hook('article_editor_after'); ?>
         </div>
 
@@ -230,7 +232,12 @@ if ($msg) { adminAlert($msg, $msgType); }
             <tr>
                 <td style="padding:8px 10px;border:1px solid #e9ecef;"><?= (int)$art['id'] ?></td>
                 <td style="padding:8px 10px;border:1px solid #e9ecef;">
-                    <a href="/admin/plugin.php?p=article&action=edit&id=<?= (int)$art['id'] ?>"><?= Security::e($art['title']) ?></a>
+                    <?php if (($art['status'] ?? '') === 'published'): ?>
+                    <?php // 已发布：标题直达前台详情页（新窗口）；未发布的详情页是 404，仍进编辑页 ?>
+                    <a href="<?= Security::eAttr(Rewrite::url('article', ['id' => (int)$art['id']])) ?>" target="_blank" rel="noopener" title="前台查看"><?= Security::e($art['title']) ?></a>
+                    <?php else: ?>
+                    <a href="/admin/plugin.php?p=article&action=edit&id=<?= (int)$art['id'] ?>" title="编辑文章"><?= Security::e($art['title']) ?></a>
+                    <?php endif; ?>
                 </td>
                 <td style="padding:8px 10px;border:1px solid #e9ecef;">
                     <?php
@@ -243,6 +250,9 @@ if ($msg) { adminAlert($msg, $msgType); }
                 <td style="padding:8px 10px;border:1px solid #e9ecef;"><?= (int)$art['views'] ?></td>
                 <td style="padding:8px 10px;border:1px solid #e9ecef;"><?= formatDate($art['created_at']) ?></td>
                 <td style="padding:8px 10px;border:1px solid #e9ecef;white-space:nowrap;">
+                    <?php if (($art['status'] ?? '') === 'published'): ?>
+                    <a href="<?= Security::eAttr(Rewrite::url('article', ['id' => (int)$art['id']])) ?>" target="_blank" rel="noopener" class="btn btn-sm"><i class="ti ti-external-link"></i> 查看</a>
+                    <?php endif; ?>
                     <a href="/admin/plugin.php?p=article&action=edit&id=<?= (int)$art['id'] ?>" class="btn btn-sm"><i class="ti ti-edit"></i> 编辑</a>
                     <form method="POST" style="display:inline;" onsubmit="return confirm('确定删除文章「<?= Security::eAttr($art['title']) ?>」？')">
                         <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">

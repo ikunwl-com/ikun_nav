@@ -27,6 +27,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $btnClass = Security::cleanString($_POST['btn_class'] ?? 'sidebar-item', 200);
                 Plugin::setConfig('article', 'btn_class', $btnClass);
 
+                // 保存每页显示文章数
+                $perPage = max(1, min(100, Security::int($_POST['per_page'] ?? 10)));
+                Plugin::setConfig('article', 'per_page', (string)$perPage);
+
                 // 保存自定义 CSS
                 $customCss = trim($_POST['custom_css'] ?? '');
                 Plugin::setConfig('article', 'custom_css', $customCss);
@@ -41,6 +45,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 Plugin::setConfig('article', 'category_ids', implode(',', $categoryIds));
 
+                // 用户中心对接（multiuser 用户基座）
+                Plugin::setConfig('article', 'uc_enable', ($_POST['uc_enable'] ?? '') === '1' ? '1' : '0');
+                Plugin::setConfig('article', 'uc_mode', ($_POST['uc_mode'] ?? 'review') === 'direct' ? 'direct' : 'review');
+
                 $msg = '设置已保存';
                 break;
 
@@ -54,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ========== 读取当前设置 ==========
 $currentBtnClass = Plugin::config('article', 'btn_class', 'sidebar-item');
+$currentPerPage = (int)Plugin::config('article', 'per_page', '10');
 $currentCustomCss = Plugin::config('article', 'custom_css', '');
 $currentCategoryIdsStr = Plugin::config('article', 'category_ids', '');
 $currentCategoryIds = [];
@@ -63,6 +72,8 @@ if ($currentCategoryIdsStr) {
         if ($cid > 0) $currentCategoryIds[] = $cid;
     }
 }
+$currentUcEnable = Plugin::config('article', 'uc_enable', '1') === '1';
+$currentUcMode   = Plugin::config('article', 'uc_mode', 'review');
 
 // 获取全部分类
 $catModel = new CategoryModel();
@@ -94,6 +105,19 @@ if ($msg) { adminAlert($msg, $msgType); }
             </div>
         </div>
 
+        <!-- 每页显示条数 -->
+        <div class="form-group">
+            <label>前台列表每页显示条数</label>
+            <input type="number"
+                   class="form-input"
+                   name="per_page"
+                   value="<?= (int)$currentPerPage ?>"
+                   min="1" max="100" style="max-width:160px;">
+            <div class="form-help">
+                前台文章列表页每页显示的文章数，超出自动分页。默认 <code>10</code>。
+            </div>
+        </div>
+
         <!-- 文章分类（多选关联导航分类） -->
         <div class="form-group">
             <label>文章专栏分类</label>
@@ -108,6 +132,31 @@ if ($msg) { adminAlert($msg, $msgType); }
                     <span style="color:#999;font-size:12px;">(<?= (int)$cat['site_count'] ?>)</span>
                 </label>
                 <?php endforeach; ?>
+            </div>
+        </div>
+
+        <!-- 用户中心对接（multiuser） -->
+        <div class="form-group">
+            <label>用户中心对接（发表文章 / 文章管理）</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" name="uc_enable" value="1" <?= $currentUcEnable ? 'checked' : '' ?> style="width:16px;height:16px;cursor:pointer;">
+                <span>启用（需 multiuser 插件）</span>
+            </label>
+            <div class="form-help">
+                启用后，登录用户在<strong>用户中心</strong>多出「发表文章」「文章管理」两个入口：可投稿、改稿、删稿（仅限自己的待审核稿件），按 multiuser 用户基座的插槽契约（<code>mu_center_tabs</code> 等）对接，不改动用户中心本体。
+                投稿权限走能力决策 <code>article.submit</code>（默认登录即可，其他插件可通过 <code>mu_user_can</code> 追加限制）。
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label>投稿模式</label>
+            <select class="form-input" name="uc_mode" style="max-width:340px;">
+                <option value="review" <?= $currentUcMode === 'review' ? 'selected' : '' ?>>待审核：提交后进入待审核，站长在「文章管理」里审核（推荐）</option>
+                <option value="direct" <?= $currentUcMode === 'direct' ? 'selected' : '' ?>>直接发布：提交后立即对外可见</option>
+            </select>
+            <div class="form-help">
+                默认<strong>待审核</strong>：用户的投稿不会直接出现在前台，需在上方文章列表把状态改为「已发布」。
+                选「直接发布」前请慎重 —— 任何注册用户的内容都将即时对外展示。
             </div>
         </div>
 

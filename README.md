@@ -15,9 +15,10 @@
 - **虫洞联盟**：站点间互相引流，加入联盟后自动展示联盟成员
 - **TDK 权重采集**：自动抓取站点标题/描述/关键词，对接 5118 查询搜索引擎权重
 - **Sitemap 生成**：自动生成标准 XML Sitemap 和 robots.txt
-- **开放 API**：API Key 鉴权，覆盖站点/分类的查询与发布、编辑、删除接口，内置插件数据接口启用后自动注册，方便 App / 小程序 / 合作方直接对接（详见 [开放 API 对接文档](data/docs/api-guide.md)）
+- **开放 API**：API Key 鉴权，覆盖站点/分类/友链的查询与发布、编辑、删除接口；核心接口（如友链）始终可用，插件接口启用后自动注册，方便 App / 小程序 / 合作方直接对接（详见 [开放 API 对接文档](data/docs/api-guide.md)）
 - **伪静态支持**：支持 Apache/Nginx 伪静态，可自定义 URL 格式
 - **主题系统**：支持多主题切换，易于开发和扩展
+- **模块系统**：核心内置 11 种展示组件（导航栏、导航分类列表、最新/最热/最多点入点出等站点榜单、站长推荐、友链、自定义 HTML），article 插件另贡献 3 种（最新文章、最热文章、文章分类列表），后台平铺勾选即建；每个模块都带**可编辑的 HTML 代码**，并有「代码 / 编译后预览」双视图，站长不写 PHP 也能改样子，改坏可一键恢复默认；友链内容可在模块里直接增删改；插件可注册自己的模块类型
 - **完整日志**：覆盖自动收录、虫洞联盟、后台审计等全链路日志
 
 ## 技术栈
@@ -35,23 +36,29 @@
     bootstrap.php     # 后台初始化
     sites.php         # 站点管理
     categories.php    # 分类管理
-    settings.php      # 基础设置（含友链自动收录配置）
-    wormhole.php      # 虫洞联盟管理
+    settings.php      # 基础设置（基础信息/修改密码/伪静态设置/网站地图 四个页内 Tab）
+    modules.php       # 模块管理（核心自带，平铺勾选类型创建模块；可编辑模块 HTML 代码并实时预览）
+    friendlinks.php   # 友情链接管理（核心自带）
     ...
   api/                # RESTful API 入口
     index.php         # API 路由分发（open/* 开放接口与插件接口由 core/OpenApi.php 注册）
   core/               # 核心类库
-    AutoLinkModel.php # 友链自动收录核心逻辑
     Theme.php         # 主题系统
+    ModuleModel.php   # 模块系统（类型注册表 / 默认模板 / 渲染 / 主题导入）
+    Template.php      # 模块代码用的迷你模板引擎（{$var} / {loop} / {if}，不执行 PHP）
+    FriendlinkModel.php # 友情链接模型
+    Rewrite.php       # 伪静态系统
+    SitemapModel.php  # sitemap.xml / robots.txt 生成
+    BlacklistModel.php # 黑名单（核心安全能力，插件直接调用）
     Logger.php        # 日志系统
     Security.php      # 安全工具
     Route.php         # 路由分发
-    Rewrite.php       # 伪静态系统
     ...
   templates/          # 主题目录
     default/          # 默认主题
       index.php       # 首页
       footer.php      # 底部（含自动收录 JS，主题开发必保留）
+      modules.json.example # 主题自带模块声明示例
       ...
   install/            # 安装向导
     do_install.php    # 安装脚本
@@ -118,7 +125,7 @@ RewriteRule . /index.php [L]
 
 ### Nginx
 
-伪静态模式请以后台「基础设置 - 伪静态」生成的规则为准，参考配置：
+伪静态模式请以后台「基础设置 → 伪静态设置」标签页（`/admin/settings.php?tab=rewrite`，核心自带功能）生成的规则为准，参考配置：
 
 ```nginx
 location / {

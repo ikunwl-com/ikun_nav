@@ -148,21 +148,9 @@ class SiteModel
         return Database::query($sql, []);
     }
 
-    /**
-     * 获取所有已发布且未加入虫洞的站点
-     */
-    public function getAllPublishedNotInWormhole(): array
-    {
-        $tblSites = Database::table('sites');
-        $tblCats  = Database::table('categories');
-        $sql = "SELECT s.id, s.name, s.url, s.br_pc, s.br_mobile, s.br_360, s.br_shenma, c.name AS category_name
-                FROM {$tblSites} s
-                LEFT JOIN {$tblCats} c ON s.category_id = c.id
-                WHERE s.status = 'published'
-                AND s.wormhole_status = 'none'
-                ORDER BY s.created_at DESC";
-        return Database::query($sql);
-    }
+    // 「获取所有已发布且未加入虫洞的站点」原在这里实现，条件里引用了 wormhole_status
+    // 字段；全项目零调用（2026-09-20 核实），且虫洞字段已交还 wormhole 插件维护，
+    // 故整个方法删除。将来若真要用，应由虫洞插件自己实现。
 
     /**
      * 增加浏览量
@@ -554,14 +542,134 @@ class SiteModel
         return (int)Database::scalar("SELECT COUNT(*) FROM {$tbl} {$whereClause}", $params);
     }
 
+    // ========== 重复收录检测（域名级） ==========
+    // 背景：提交链路（api/index.php 的 api_submit / api_open_submit）与后台「站点管理」
+    // 原先都没有查重，同一个域名可以反复进库；只有 plugins/auto-link 插件自带查重
+    // （AutoLinkModel::findExistingSite），核心这条链路一直漏着。
+    // 这里把域名级查重收进核心，供前台提交 / 开放 API / 后台新增三处共用，规则统一。
+
+    /**
+     * 提取可比较的域名：小写、去协议、去 www、去端口、去末尾点
+     * 例：https://WWW.Example.com:8080/path/ → example.com
+     */
+    public static function normalizeDomain(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return '';
+        }
+        // parse_url 要拿到 host 必须有协议头，缺失时补一个（不影响域名结果）
+        if (!preg_match('/^https?:\/\//i', $url)) {
+            $url = 'http://' . ltrim($url, '/');
+        }
+        $host = parse_url($url, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return '';
+        }
+        $host = strtolower(trim($host));
+        $host = preg_replace('/^www\./', '', $host);
+        return rtrim($host, '.');
+    }
+
+    /**
+     * 提取可比较的完整网址：域名归一化 + 保留路径（去末尾斜杠、忽略查询串与锚点）
+     */
+    public static function normalizeUrl(string $url): string
+    {
+        $domain = self::normalizeDomain($url);
+        if ($domain === '') {
+            return '';
+        }
+        $path = '';
+        if (preg_match('/^https?:\/\//i', trim($url))) {
+            $p = parse_url(trim($url), PHP_URL_PATH);
+            $path = is_string($p) ? rtrim($p, '/') : '';
+        }
+        return $domain . $path;
+    }
+
+    /**
+     * 查找与给定网址「同域名」的已收录站点（published / pending 才算占位）
+     *
+     * @param string $url       待查网址
+     * @param int    $excludeId 排除的站点 ID（编辑已有站点时传自身 ID，避免自己撞自己）
+     * @return array|null 命中时返回 ['id','name','url','status','same_url'=>bool]，
+     *                    same_url 为 true 表示连路径都一致（完全的重复提交）
+     */
+    public function findDuplicateSite(string $url, int $excludeId = 0): ?array
+    {
+        $domain = self::normalizeDomain($url);
+        if ($domain === '') {
+            return null;
+        }
+
+        $tbl = Database::table('sites');
+        // 库里的 url 带协议、路径、端口，用 SQL 现场剥出 host 再比对：
+        // SUBSTRING_INDEX(url,'://',-1) 去掉协议 → 按 '/' 取首段 → 按 ':' 去掉端口 → TRIM 去掉 www.
+        $sql = "SELECT id, name, url, status FROM {$tbl}
+                WHERE status IN ('published', 'pending')
+                  AND id <> ?
+                  AND LOWER(TRIM(LEADING 'www.' FROM
+                        SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(url, '://', -1), '/', 1), ':', 1)
+                      )) = ?
+                LIMIT 1";
+
+        $row = Database::queryOne($sql, [$excludeId, $domain]);
+        if (!$row) {
+            return null;
+        }
+        // 区分「完全同一个网址」与「同域名不同栏目」，前端好给不同的提示文案
+        $row['same_url'] = (self::normalizeUrl($url) === self::normalizeUrl((string)$row['url']));
+        return $row;
+    }
+
     /**
      * 创建站点
      * 优先复用已删除的空缺 ID，没有空缺时再自增
      */
+    /**
+     * 可写入的站点字段清单（增删字段只改这里一处）
+     * 两段 INSERT（复用空缺 ID / 自增插入）都从它生成 SQL。
+     *
+     * 2026-09-20 踩过的坑：这里原先是两段手写 SQL，字段要改两遍。
+     * `submit_email`（前台提交者邮箱）两处都漏了 —— 前台明明采集了邮箱、
+     * api/index.php 也把 submit_email 传了进来，却被 create() 静默丢掉，
+     * 表现是「后台提交审核 → 待审核列表的联系邮箱永远是空」。
+     */
+    private const CREATE_FIELDS = [
+        'name', 'url', 'category_id', 'description',
+        'br_pc', 'br_mobile', 'br_360', 'br_shenma', 'tags',
+        'is_featured', 'sort_order', 'status', 'submit_ip',
+        'submit_email', 'subtitle',
+    ];
+
+    /** CREATE_FIELDS 的默认值（未提供的字段用它兜底） */
+    private const CREATE_DEFAULTS = [
+        'description'  => '',
+        'br_pc'        => 0,
+        'br_mobile'    => 0,
+        'br_360'       => 0,
+        'br_shenma'    => 0,
+        'tags'         => '[]',
+        'is_featured'  => 0,
+        'sort_order'   => 0,
+        'status'       => 'published',
+        'submit_ip'    => '',
+        'submit_email' => '',
+        'subtitle'     => '',
+    ];
+
     public function create(array $data): int
     {
         $tbl = Database::table('sites');
         $tblDel = Database::table('deleted_ids');
+
+        $cols   = implode(', ', self::CREATE_FIELDS);
+        $marks  = implode(', ', array_fill(0, count(self::CREATE_FIELDS), '?'));
+        $values = [];
+        foreach (self::CREATE_FIELDS as $field) {
+            $values[] = $data[$field] ?? (self::CREATE_DEFAULTS[$field] ?? null);
+        }
 
         // 1) 优先从回收队列取最小的空缺 ID
         $gapId = (int)Database::scalar(
@@ -571,52 +679,19 @@ class SiteModel
         if ($gapId > 0) {
             // 从队列移除，复用这个 ID
             Database::execute("DELETE FROM {$tblDel} WHERE id = ?", [$gapId]);
-            $sql = "INSERT INTO {$tbl}
-                    (id, name, url, category_id, description,
-                     br_pc, br_mobile, br_360, br_shenma, tags,
-                     is_featured, sort_order, status, submit_ip)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-            Database::execute($sql, [
-                $gapId,
-                $data['name'],
-                $data['url'],
-                $data['category_id'],
-                $data['description'] ?? '',
-                $data['br_pc'] ?? 0,
-                $data['br_mobile'] ?? 0,
-                $data['br_360'] ?? 0,
-                $data['br_shenma'] ?? 0,
-                $data['tags'] ?? '[]',
-                $data['is_featured'] ?? 0,
-                $data['sort_order'] ?? 0,
-                $data['status'] ?? 'published',
-                $data['submit_ip'] ?? '',
-            ]);
+            Database::execute(
+                "INSERT INTO {$tbl} (id, {$cols}) VALUES (?, {$marks})",
+                array_merge([$gapId], $values)
+            );
             self::clearRankingCache();
             return $gapId;
         }
 
         // 2) 没有可复用的空缺 ID，正常自增插入
-        $sql = "INSERT INTO {$tbl}
-                (name, url, category_id, description,
-                 br_pc, br_mobile, br_360, br_shenma, tags,
-                 is_featured, sort_order, status, submit_ip)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        $newId = Database::insert($sql, [
-            $data['name'],
-            $data['url'],
-            $data['category_id'],
-            $data['description'] ?? '',
-            $data['br_pc'] ?? 0,
-            $data['br_mobile'] ?? 0,
-            $data['br_360'] ?? 0,
-            $data['br_shenma'] ?? 0,
-            $data['tags'] ?? '[]',
-            $data['is_featured'] ?? 0,
-            $data['sort_order'] ?? 0,
-            $data['status'] ?? 'published',
-            $data['submit_ip'] ?? '',
-        ]);
+        $newId = Database::insert(
+            "INSERT INTO {$tbl} ({$cols}) VALUES ({$marks})",
+            $values
+        );
         self::clearRankingCache();
         return $newId;
     }
@@ -632,7 +707,7 @@ class SiteModel
 
         $allowedFields = ['name', 'url', 'category_id', 'description',
             'br_pc', 'br_mobile', 'br_360', 'br_shenma', 'tags',
-            'is_featured', 'sort_order', 'status'];
+            'is_featured', 'sort_order', 'status', 'subtitle'];
 
         foreach ($allowedFields as $field) {
             if (array_key_exists($field, $data)) {
@@ -852,11 +927,207 @@ class SiteModel
         );
     }
 
+    /** 反馈类型 => 中文标签（后台与前台共用，新增类型只改这里） */
+    public const FEEDBACK_TYPES = [
+        'url_change' => '网址变更',
+        'broken'     => '链接失效',
+        'error'      => '内容错误',
+        'other'      => '其他',
+    ];
+
+    /** 反馈状态 => 中文标签 */
+    public const FEEDBACK_STATUS = [
+        'pending'  => '待处理',
+        'resolved' => '已处理',
+        'ignored'  => '已忽略',
+    ];
+
+    /** 合法的反馈状态（写操作只接受这三个，避免 SQL 里出现任意值） */
+    private const FEEDBACK_STATUS_KEYS = ['pending', 'resolved', 'ignored'];
+
+    /**
+     * 把筛选条件编译成 WHERE 子句 + 参数（列表与计数共用，保证两边条件永远一致）
+     * @return array [string $where, array $params]
+     */
+    private function buildFeedbackFilter(array $filters): array
+    {
+        $where  = '';
+        $params = [];
+        $conds  = [];
+
+        $status = (string)($filters['status'] ?? '');
+        if ($status !== '' && in_array($status, self::FEEDBACK_STATUS_KEYS, true)) {
+            $conds[]  = 'f.status = ?';
+            $params[] = $status;
+        }
+
+        $type = (string)($filters['type'] ?? '');
+        if ($type !== '' && isset(self::FEEDBACK_TYPES[$type])) {
+            $conds[]  = 'f.type = ?';
+            $params[] = $type;
+        }
+
+        // 站点搜索：站名模糊匹配，或站点 ID 精确匹配（填数字时按 ID 查更准）
+        $kw = trim((string)($filters['site'] ?? ''));
+        if ($kw !== '') {
+            if (preg_match('/^\d+$/', $kw)) {
+                $conds[]  = 'f.site_id = ?';
+                $params[] = (int)$kw;
+            } else {
+                $conds[]  = '(s.name LIKE ? OR f.content LIKE ?)';
+                $params[] = '%' . $kw . '%';
+                $params[] = '%' . $kw . '%';
+            }
+        }
+
+        if ($conds) {
+            $where = 'WHERE ' . implode(' AND ', $conds);
+        }
+        return [$where, $params];
+    }
+
+    /**
+     * 后台反馈列表（支持 status / type / 站点关键词 筛选 + 分页）
+     * @param array $filters ['status'=>'', 'type'=>'', 'site'=>'']
+     * @return array 每行带 site_name（站点已删除时为 null）
+     */
+    public function getFeedbackList(array $filters = [], int $page = 1, int $perPage = 20): array
+    {
+        [$where, $params] = $this->buildFeedbackFilter($filters);
+        $perPage = max(1, min(100, (int)$perPage));
+        $offset  = (int)((max(1, (int)$page) - 1) * $perPage);
+        $tbl     = Database::table('site_feedback');
+
+        return Database::query(
+            "SELECT f.*, s.name AS site_name FROM {$tbl} f
+             LEFT JOIN " . Database::table('sites') . " s ON f.site_id = s.id
+             {$where}
+             ORDER BY f.created_at DESC
+             LIMIT {$perPage} OFFSET {$offset}",
+            $params
+        );
+    }
+
+    /** 反馈总数（与 getFeedbackList 同筛选条件，用于分页） */
+    public function getFeedbackCount(array $filters = []): int
+    {
+        [$where, $params] = $this->buildFeedbackFilter($filters);
+        $tbl = Database::table('site_feedback');
+        return (int)Database::scalar(
+            "SELECT COUNT(*) FROM {$tbl} f
+             LEFT JOIN " . Database::table('sites') . " s ON f.site_id = s.id
+             {$where}",
+            $params
+        );
+    }
+
+    /**
+     * 反馈统计（后台统计卡用）
+     * @return array ['total'=>int, 'pending'=>int, 'resolved'=>int, 'ignored'=>int, 'by_type'=>['broken'=>3, ...]]
+     */
+    public function getFeedbackStats(): array
+    {
+        $tbl   = Database::table('site_feedback');
+        $stats = [
+            'total'    => 0,
+            'pending'  => 0,
+            'resolved' => 0,
+            'ignored'  => 0,
+            'by_type'  => array_fill_keys(array_keys(self::FEEDBACK_TYPES), 0),
+        ];
+
+        $rows = Database::query("SELECT status, COUNT(*) AS cnt FROM {$tbl} GROUP BY status");
+        foreach ($rows as $r) {
+            $key = (string)$r['status'];
+            $cnt = (int)$r['cnt'];
+            $stats['total'] += $cnt;
+            if (isset($stats[$key])) {
+                $stats[$key] = $cnt;
+            }
+        }
+
+        $rows = Database::query("SELECT type, COUNT(*) AS cnt FROM {$tbl} GROUP BY type");
+        foreach ($rows as $r) {
+            $key = (string)$r['type'];
+            if (isset($stats['by_type'][$key])) {
+                $stats['by_type'][$key] = (int)$r['cnt'];
+            }
+        }
+        return $stats;
+    }
+
+    /**
+     * 批量修改反馈状态
+     * @param array $ids 反馈 ID 数组（非正整数会被过滤掉）
+     * @param string $status pending / resolved / ignored
+     * @return int 受影响行数
+     */
+    public function updateFeedbackStatus(array $ids, string $status): int
+    {
+        $ids = self::filterIds($ids);
+        if (empty($ids) || !in_array($status, self::FEEDBACK_STATUS_KEYS, true)) {
+            return 0;
+        }
+        $tbl         = Database::table('site_feedback');
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        return Database::execute(
+            "UPDATE {$tbl} SET status = ? WHERE id IN ({$placeholders})",
+            array_merge([$status], $ids)
+        );
+    }
+
+    /**
+     * 批量删除反馈
+     * @return int 受影响行数
+     */
+    public function deleteFeedback(array $ids): int
+    {
+        $ids = self::filterIds($ids);
+        if (empty($ids)) {
+            return 0;
+        }
+        $tbl          = Database::table('site_feedback');
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        return Database::execute(
+            "DELETE FROM {$tbl} WHERE id IN ({$placeholders})",
+            $ids
+        );
+    }
+
+    /** 把可能的脏 ID 数组清成正整数数组（批量操作的公共前置处理） */
+    private static function filterIds(array $ids): array
+    {
+        $clean = [];
+        foreach ($ids as $v) {
+            $v = (int)$v;
+            if ($v > 0) {
+                $clean[] = $v;
+            }
+        }
+        return array_values(array_unique($clean));
+    }
+
+    /** 获取单条反馈（后台详情用），带站点名；不存在返回 null */
+    public function getFeedbackById(int $id): ?array
+    {
+        if ($id <= 0) {
+            return null;
+        }
+        $tbl = Database::table('site_feedback');
+        $row = Database::queryOne(
+            "SELECT f.*, s.name AS site_name FROM {$tbl} f
+             LEFT JOIN " . Database::table('sites') . " s ON f.site_id = s.id
+             WHERE f.id = ?",
+            [$id]
+        );
+        return $row ?: null;
+    }
+
     /**
      * 获取首页排行榜数据（带文件缓存，TTL 5分钟）
      * 后台增删改站点时调用 clearRankingCache() 主动清缓存
      * @param int $limit 每个榜单显示数量
-     * @return array ['newest'=>[], 'hottest'=>[], 'mostClicksOut'=>[], 'mostClicksIn'=>[]]
+     * @return array ['newest'=>[], 'hottest'=>[], 'mostClicksIn'=>[], 'mostClicksOut'=>[], 'latestClicksIn'=>[], 'latestClicksOut'=>[]]
      */
     public function getRanking(int $limit = 15): array
     {
@@ -911,7 +1182,31 @@ class SiteModel
             [$limit]
         );
 
-        $result = compact('newest', 'hottest', 'mostClicksOut', 'mostClicksIn');
+        // 最新点入 / 最新点出：按「最近一次产生该行为」的日期倒序
+        // 数据源为 site_daily_stats（保留最近若干天），因此这里反映的是「近期活跃」的站点
+        $tblStats = Database::table('site_daily_stats');
+
+        $latestClicksIn = Database::query(
+            "SELECT s.*, c.slug AS category_slug FROM {$tblSites} s
+             LEFT JOIN {$tblCats} c ON s.category_id = c.id
+             JOIN (SELECT site_id, MAX(stat_date) AS last_date FROM {$tblStats}
+                   WHERE views > 0 GROUP BY site_id) d ON d.site_id = s.id
+             WHERE s.status = 'published'
+             ORDER BY d.last_date DESC, s.id DESC LIMIT ?",
+            [$limit]
+        );
+
+        $latestClicksOut = Database::query(
+            "SELECT s.*, c.slug AS category_slug FROM {$tblSites} s
+             LEFT JOIN {$tblCats} c ON s.category_id = c.id
+             JOIN (SELECT site_id, MAX(stat_date) AS last_date FROM {$tblStats}
+                   WHERE clicks > 0 GROUP BY site_id) d ON d.site_id = s.id
+             WHERE s.status = 'published'
+             ORDER BY d.last_date DESC, s.id DESC LIMIT ?",
+            [$limit]
+        );
+
+        $result = compact('newest', 'hottest', 'mostClicksIn', 'mostClicksOut', 'latestClicksIn', 'latestClicksOut');
 
         // 写入缓存
         $cacheData = $result;

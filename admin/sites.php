@@ -24,6 +24,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // 新增/编辑站点
             $id = Security::int($_POST['id'] ?? 0);
             $name = Security::cleanString($_POST['name'] ?? '', 100);
+            $subtitle = Security::cleanString($_POST['subtitle'] ?? '', 200);
+            // 统一标题策略：副标题未单独填写且名称含分隔符时自动拆分
+            if ($subtitle === '' && preg_match('/[\s\-ー|｜,，、]+/u', $name)) {
+                $split = splitSiteTitle($name);
+                $name = $split['name'];
+                $subtitle = $split['subtitle'];
+            }
             $url = Security::cleanString($_POST['url'] ?? '', 500);
             $categoryId = Security::int($_POST['category_id'] ?? 0);
             $description = Security::cleanString($_POST['description'] ?? '', 200);
@@ -47,8 +54,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect('/admin/sites.php?action=edit&id=' . $id . '&msg=required');
             }
 
+            // 重复收录检测：同域名（www 互认）已有 published/pending 站点时拦下，
+            // 与前台提交共用同一个开关 submit_dedup（默认开启，后台「基础设置 → 收录设置」）。
+            // 编辑时把自己排除在外，否则"只改标题不动网址"会被自己拦住。
+            if (setting('submit_dedup', '1') === '1') {
+                $dupSite = $siteModel->findDuplicateSite($url, $id);
+                if ($dupSite !== null) {
+                    Logger::log('admin_site', "新增/编辑站点被查重拦截 admin_id=" . ($_SESSION['admin_id'] ?? '未知')
+                        . " url={$url} 命中站点ID=" . (int)$dupSite['id']);
+                    redirect('/admin/sites.php?action=edit&id=' . $id . '&msg=duplicate&dup=' . (int)$dupSite['id']);
+                }
+            }
+
             $data = [
                 'name' => $name,
+                'subtitle' => $subtitle,
                 'url' => $url,
                 'category_id' => $categoryId,
                 'description' => $description,
@@ -196,7 +216,7 @@ function showList($siteModel, $catModel, $msg) {
     $categories = $catModel->getAll();
 
     adminHeader('站点管理');
-    if ($msg) { adminAlert(getMsg($msg), $msg === 'error' || $msg === 'csrf' || $msg === 'invalid_url' ? 'error' : 'success'); }
+    if ($msg) { adminAlert(getMsg($msg), in_array($msg, ['error', 'csrf', 'invalid_url', 'required', 'duplicate'], true) ? 'error' : 'success'); }
 ?>
 
 <div class="card">
@@ -352,6 +372,11 @@ function showEditForm($site, $categories, $catModel, $msg) {
       </div>
     </div>
 
+    <div class="form-group">
+      <label>副标题</label>
+      <input type="text" class="form-input" name="subtitle" value="<?= Security::eAttr($site['subtitle'] ?? '') ?>" maxlength="200" placeholder="选填，如：专业资源站（一键更新时自动拆分为主/副标题）">
+    </div>
+
     <div class="form-row">
       <div class="form-group">
         <label>分类 <span class="text-danger">*</span></label>
@@ -474,14 +499,19 @@ function showEditForm($site, $categories, $catModel, $msg) {
       var messages = [];
       var hasUpdate = false;
 
-      // 填充 TDK（title/keywords 不再手填，自动取 name/tags，这里只更新描述）
+      // 填充 TDK（接口已按长度拆好主/副标题，分别填入对应输入框）
       if (tdkRes.success) {
         var descTextarea = document.querySelector('textarea[name="description"]');
         var nameInput = document.querySelector('input[name="name"]');
+        var subtitleInput = document.querySelector('input[name="subtitle"]');
         var tagsInput = document.querySelector('input[name="tags"]');
 
-        if (tdkRes.title && nameInput) {
-          nameInput.value = tdkRes.title;
+        if (nameInput) {
+          var newTitle = tdkRes.main_title || tdkRes.title || '';
+          if (newTitle) { nameInput.value = newTitle; hasUpdate = true; }
+        }
+        if (subtitleInput && tdkRes.subtitle) {
+          subtitleInput.value = tdkRes.subtitle;
           hasUpdate = true;
         }
         if (tdkRes.description && descTextarea) {
@@ -544,6 +574,10 @@ function getMsg($key) {
         'csrf' => 'CSRF验证失败，请重试',
         'invalid_url' => 'URL格式不正确',
         'required' => '请填写必填字段',
+        // 查重命中：提示里带上撞车的是哪个站点，方便站长直接点进去处理
+        'duplicate' => '未保存：该域名已存在收录记录'
+            . (($dupId = (int)($_GET['dup'] ?? 0)) > 0 ? "（站点 ID：{$dupId}）" : '')
+            . '。如需继续保存，请到「基础设置 → 收录设置」临时关闭「禁止重复域名提交」。',
         'error' => '操作失败',
     ];
     return $msgs[$key] ?? '';

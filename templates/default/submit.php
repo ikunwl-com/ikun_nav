@@ -5,8 +5,9 @@
  */
 Theme::partial('header');
 
-// 获取插件配置的收录分类ID列表
-$submitCatIdsStr = Plugin::config('submit', 'category_ids', '');
+// 收录分类白名单（核心设置 submit_category_ids，逗号分隔的ID列表）
+// 留空 = 所有分类都可收录
+$submitCatIdsStr = setting('submit_category_ids', '');
 $submitCatIds = [];
 if ($submitCatIdsStr) {
     foreach (explode(',', $submitCatIdsStr) as $cid) {
@@ -81,10 +82,11 @@ foreach ($categories as $cat) {
       </div>
       <?php else: ?>
       <?php
-      $submitRules = Plugin::config('submit', 'rules', '');
-      $submitNeedReview = Plugin::config('submit', 'need_review', '1') === '1';
-      $submitDefaultCat = (int) Plugin::config('submit', 'default_category', 0);
-      $submitRequireCat = Plugin::config('submit', 'require_category', '1') === '1';
+      // 全部来自核心设置（后台「基础设置 → 收录设置」）
+      $submitRules = setting('submit_rules', '');
+      $submitNeedReview = setting('need_review', '1') === '1';
+      $submitDefaultCat = (int)setting('submit_default_category', 0);
+      $submitRequireCat = setting('submit_require_category', '1') === '1';
       ?>
       <div class="submit-rules">
         <h3><i class="ti ti-clipboard-list"></i> 收录规则</h3>
@@ -111,6 +113,10 @@ foreach ($categories as $cat) {
         <div class="form-group">
           <label>站点名称 <span class="required">*</span></label>
           <input type="text" id="sName" maxlength="100" placeholder="请输入站点名称">
+        </div>
+        <div class="form-group">
+          <label>副标题</label>
+          <input type="text" id="sSubtitle" maxlength="200" placeholder="选填，如：专业资源站（点击自动获取后自动填写）">
         </div>
         <div class="form-group">
           <label>站点网址 <span class="required">*</span></label>
@@ -170,6 +176,7 @@ async function submitSite() {
   const msg = document.getElementById('submitMsg');
 
   const name = document.getElementById('sName').value.trim();
+  const subtitle = document.getElementById('sSubtitle').value.trim();
   const url = document.getElementById('sUrl').value.trim();
   const cat = document.getElementById('sCat').value;
   const tags = document.getElementById('sTags').value.trim();
@@ -197,7 +204,7 @@ async function submitSite() {
         'X-CSRF-Token': CSRF_TOKEN
       },
       body: JSON.stringify({
-        name, url, category_id: cat, tags, description: desc, email,
+        name, subtitle, url, category_id: cat, tags, description: desc, email,
         br_pc: parseInt(document.getElementById('sBrPc').value) || 0,
         br_mobile: parseInt(document.getElementById('sBrMobile').value) || 0,
         br_360: parseInt(document.getElementById('sBr360').value) || 0,
@@ -213,6 +220,7 @@ async function submitSite() {
       alertDiv.appendChild(document.createTextNode(json.message || '提交成功'));
       msg.appendChild(alertDiv);
       document.getElementById('sName').value = '';
+      document.getElementById('sSubtitle').value = '';
       document.getElementById('sUrl').value = '';
       document.getElementById('sCat').value = '';
       document.getElementById('sTags').value = '';
@@ -275,7 +283,10 @@ async function fetchTDK() {
   if (tdkRes.status === 'fulfilled' && tdkRes.value.success) {
     const data = tdkRes.value;
     if (!document.getElementById('sName').value.trim()) {
-      document.getElementById('sName').value = data.title || '';
+      document.getElementById('sName').value = data.main_title || data.title || '';
+    }
+    if (!document.getElementById('sSubtitle').value.trim() && data.subtitle) {
+      document.getElementById('sSubtitle').value = data.subtitle;
     }
     document.getElementById('sDesc').value = data.description || '';
     document.getElementById('sTags').value = data.keywords || '';

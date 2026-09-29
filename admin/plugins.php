@@ -59,8 +59,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $dropped = $result['dropped_tables'] ?? [];
                     $droppedCols = $result['dropped_columns'] ?? [];
                     $cleared = $result['cleared_keys'] ?? 0;
-                    $msg = "插件 {$pluginName} 已卸载{$tableHint}，删除数据表 " . count($dropped) . " 张，删除字段 " . count($droppedCols) . " 个，清除配置 {$cleared} 项";
-                    Logger::log('admin_setting', "卸载插件 admin_id={$adminId} IP={$ip} plugin={$pluginName} tables=" . implode(',', $dropped) . " columns=" . implode(',', $droppedCols) . " cleared={$cleared}");
+                    $dirGone = !empty($result['deleted_dir']);
+                    $msg = "插件 {$pluginName} 已彻底卸载{$tableHint}：删除数据表 " . count($dropped) . " 张，删除字段 "
+                         . count($droppedCols) . " 个，清除配置 {$cleared} 项，"
+                         . ($dirGone ? '并已删除插件目录' : '插件目录删除失败（请检查 plugins/ 目录写权限后手工删除）');
+                    Logger::log('admin_setting', "卸载插件 admin_id={$adminId} IP={$ip} plugin={$pluginName} tables=" . implode(',', $dropped) . " columns=" . implode(',', $droppedCols) . " cleared={$cleared} dir_deleted=" . ($dirGone ? '1' : '0'));
                 } else {
                     $msg = '插件不存在';
                     $msgType = 'error';
@@ -111,9 +114,11 @@ if ($msg) { adminAlert($msg, $msgType); }
     <div class="alert" style="background:#f0f7ff;border:1px solid #b3d9ff;padding:12px;border-radius:6px;margin-bottom:16px">
       <h4 style="margin:0 0 8px 0;font-size:14px"><i class="ti ti-info-circle"></i> 插件系统说明</h4>
       <ul style="margin:0;padding-left:20px;font-size:13px;color:#495057;line-height:1.8">
-        <li><strong>启动</strong>插件后立即可用；<strong>停用</strong>后插件不加载但保留数据</li>
-        <li><strong>卸载</strong>会停用插件、删除其自建数据表、清除所有配置项（<span style="color:#dc2626">数据不可恢复</span>）</li>
-        <li>插件文件不会被删除，卸载后可随时重新启动</li>
+        <li><strong>启动</strong>插件后立即可用；<strong>停用</strong>后插件不加载但<strong>保留文件与数据</strong>（随时可再启动）</li>
+        <li><strong>卸载</strong>＝一步到底彻底清除：停用 → 删除插件自建数据表与字段 → 清除全部配置 →
+          <strong style="color:#dc2626">删除插件目录（含所有文件）</strong>（<span style="color:#dc2626">全部不可恢复</span>）</li>
+        <li>想保留插件文件（以后还要再启用）请用「停用」，不要用「卸载」</li>
+        <li>标记「内置」的插件随程序分发，卸载后需重新上传程序包才能恢复</li>
         <li>插件配置存储在 settings 表，与系统设置共用同一存储层</li>
         <li>插件开发文档请参考 <a href="https://site.ikunwl.com/data/docs/" target="_blank">https://site.ikunwl.com/data/docs/</a></li>
       </ul>
@@ -156,6 +161,11 @@ if ($msg) { adminAlert($msg, $msgType); }
           $schema = Plugin::loadSchema($name);
           $schemaTables = array_keys($schema['tables'] ?? []);
           $schemaColumns = $schema['columns'] ?? [];
+          // 该插件向「已有表」加了多少个字段（卸载时会被 DROP COLUMN，数据一起带走）
+          $schemaColumnCount = 0;
+          foreach ($schemaColumns as $cols) {
+            $schemaColumnCount += is_array($cols) ? count($cols) : 0;
+          }
           // 合并 plugin.json 和 schema.php 声明的表（去重）
           $allTables = array_unique(array_merge($pluginTables, $schemaTables));
           // 计算插件的数据库影响（表、字段、settings 配置项）
@@ -183,10 +193,11 @@ if ($msg) { adminAlert($msg, $msgType); }
           <td style="padding:10px;border:1px solid #e9ecef;">
             <strong><?= Security::e($info['title'] ?? $name) ?></strong>
             <?php
-              // 来源标签：应用中心启用时按安装来源显示 官方/第三方/自定义；不可用时回退「内置」
+              // 来源标签：按安装来源显示 官方/第三方/自定义；取不到时回退「内置」
+              // （应用中心自 v1.9 起是核心自带功能，AppCenter 类由自动加载器载入）
               $isBuiltin = (bool)($info['builtin'] ?? false);
-              $srcLabel = (function_exists('appcenter_origin') && function_exists('appcenter_display_label'))
-                  ? appcenter_display_label('plugin', $name, $isBuiltin)
+              $srcLabel = class_exists('AppCenter')
+                  ? AppCenter::display_label('plugin', $name, $isBuiltin)
                   : ($isBuiltin ? '内置' : '');
               if ($srcLabel !== ''):
                 if ($srcLabel === '第三方')      { $badgeColor = '#7c3aed'; $badgeBg = '#ede9fe'; }
@@ -269,12 +280,12 @@ if ($msg) { adminAlert($msg, $msgType); }
               <?php endif; ?>
               <?php endif; ?>
 
-              <form method="POST" style="display:inline;" onsubmit="return confirmUninstall('<?= Security::eAttr($name) ?>', <?= json_encode(!empty($pluginTables)) ?>)">
+              <form method="POST" style="display:inline;" onsubmit="return confirmUninstall('<?= Security::eAttr($name) ?>', <?= json_encode(!empty($pluginTables)) ?>, <?= json_encode(!empty($isBuiltin)) ?>, <?= (int)$schemaColumnCount ?>)">
                 <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
                 <input type="hidden" name="action" value="plugin_uninstall">
                 <input type="hidden" name="plugin_name" value="<?= Security::eAttr($name) ?>">
                 <input type="hidden" name="confirm" value="yes">
-                <button type="submit" class="plugin-btn plugin-btn-uninstall" title="卸载插件（停用+删表+清配置，不可恢复）">
+                <button type="submit" class="plugin-btn plugin-btn-uninstall" title="彻底卸载（停用 + 删表删字段 + 清配置 + 删插件文件，全部不可恢复）">
                   <i class="ti ti-trash"></i> 卸载
                 </button>
               </form>
@@ -288,12 +299,24 @@ if ($msg) { adminAlert($msg, $msgType); }
 </div>
 
 <script>
-function confirmUninstall(pluginName, hasTables) {
-  var msg = '确定要卸载插件「' + pluginName + '」吗？\n\n卸载将执行以下操作：\n- 停用插件\n- 清除该插件的所有配置项';
+function confirmUninstall(pluginName, hasTables, isBuiltin, columnCount) {
+  var msg = '确定要彻底卸载插件「' + pluginName + '」吗？\n\n卸载将执行以下操作：\n- 停用插件\n- 清除该插件的所有配置项';
   if (hasTables) {
     msg += '\n- 删除插件创建的数据表（数据将永久丢失！）';
   }
-  msg += '\n\n插件文件不会被删除，可随时重新启用。';
+  if (columnCount > 0) {
+    // 这类字段是加在站点主表等核心表上的，删掉的代价比删插件自己的表更大 ——
+    // 表没了还能重建，主表里的业务数据是站长自己的资产。
+    msg += '\n- 从站点主表删除该插件添加的 ' + columnCount + ' 个字段（连同其中的数据一起删除）';
+  }
+  msg += '\n- 删除插件目录及其全部文件（代码一起删掉，无法再启动）';
+  if (isBuiltin) {
+    msg += '\n\n⚠ 注意：该插件是随程序分发的「内置插件」，删除后只能重新上传程序包才能恢复。';
+  }
+  if (columnCount > 0 || hasTables) {
+    msg += '\n\n⚠⚠ 以上会造成数据永久丢失，建议先备份数据库。';
+  }
+  msg += '\n\n以上操作全部不可恢复。若只是想临时关闭插件、以后还要用，请改用「停用」。';
   return confirm(msg);
 }
 </script>

@@ -49,6 +49,8 @@ Theme::partial('header');
     <button class="search-btn" onclick="triggerSearch()">
       <i class="ti ti-search"></i> 搜索
     </button>
+    <?php /* 搜索栏之后的扩展位：「提交站点」按钮等由核心和各插件经此钩子注入，
+             不要在这里写死具体按钮 —— 那样换主题/第三方主题就会漏掉。 */ ?>
     <?php Plugin::hook('search_bar_after'); ?>
   </div>
 

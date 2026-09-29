@@ -8,6 +8,9 @@
 require_once __DIR__ . '/../core/bootstrap.php';
 header('Content-Type: application/json; charset=utf-8');
 
+// TDK 抓取是「提交收录」的配套功能，2026-09-20 起随该功能一并收归核心自带，
+// 不再依赖 submit 插件；开关与限流配置在后台「基础设置 → 收录设置」。
+
 // CORS：仅允许同源请求
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 $host = $_SERVER['HTTP_HOST'] ?? '';
@@ -23,11 +26,8 @@ header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
 
 $ip = Security::getClientIP();
 
-// 频率限制：优先读取 submit 插件配置，兼容旧版 settings.rate_limit_tdk
-$pluginRate = Plugin::config('submit', 'tdk_rate_limit', null);
-$tdkRateLimit = ($pluginRate !== null)
-    ? (int)$pluginRate
-    : (int)setting('rate_limit_tdk', 10);
+// 频率限制：核心设置项 submit_tdk_rate_limit（次/分钟，0=不限制）
+$tdkRateLimit = (int)setting('submit_tdk_rate_limit', 10);
 if ($tdkRateLimit > 0 && !Security::rateLimit("tdk:{$ip}", $tdkRateLimit, 60)) {
     echo json_encode(['success' => false, 'message' => '请求过于频繁，请稍后再试']);
     exit;
@@ -173,6 +173,9 @@ $resultData = [
     'data'      => $resultData,
 ], JSON_UNESCAPED_UNICODE), LOCK_EX);
 
+// 统一标题策略：前端可直接用拆分后的主标题/副标题分别填充表单
+$titleSplit = splitSiteTitle($title);
+
 echo json_encode([
     'success'     => true,
     'from_cache'  => false,
@@ -180,4 +183,6 @@ echo json_encode([
     'description' => $description,
     'keywords'    => $keywords,
     'icon'        => $icon,
+    'main_title'  => $titleSplit['name'],
+    'subtitle'    => $titleSplit['subtitle'],
 ], JSON_UNESCAPED_UNICODE);

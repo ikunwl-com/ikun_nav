@@ -5,6 +5,14 @@
  */
 require_once __DIR__ . '/../core/bootstrap.php';
 
+// 插件自治：wormhole 插件未启用则该功能整体不可用（含独立入口页）
+if (!Plugin::isEnabled('wormhole')) {
+    http_response_code(404);
+    exit('虫洞联盟功能未开启');
+}
+// 模型已迁入插件目录（原 core/WormholeModel.php 已移除）
+require_once __DIR__ . '/../plugins/wormhole/WormholeModel.php';
+
 $wormhole = new WormholeModel();
 $members = $wormhole->getMembers('all');
 $stats = $wormhole->getStats();
@@ -100,6 +108,17 @@ $seoDesc = '虫洞联盟是一个站点互推机制，加入后你的站点会�
       JS 嵌入方式首次加载时，脚本会自动上报来源域名并加入联盟；传送友链方式需用户首次点击，系统通过浏览器 Referer 识别来源域名并加入联盟（需你的站点已在本导航收录）。
       加入后系统每天自动检测你是否仍在网站挂载联盟代码，连续 3 次未检测到将自动移出联盟。
       手动勾选的成员不受检测限制。
+    </div>
+
+    <div class="rules" style="margin-top:16px">
+      <i class="ti ti-info-circle"></i>
+      <strong>样式说明：</strong>
+      <ul style="margin-top:6px;padding: revert;">
+          <li>元素 ID：#wormhole-panel	作用：外层主容器：控制整个虫洞联盟板块，内边距、整体字体、板块背景</li>
+          <li>元素 ID：#wormhole-title	作用：标题栏：「虫洞联盟・随机站点」文字区域，文字颜色、字号、下边框</li>
+          <li>元素 ID：#wormhole-list	    作用：链接列表容器：所有站点标签的父盒子，控制标签排布、间距、换行</li>
+          <li>元素 ID：#wormhole-list a	作用：站点标签按钮：单个站点链接，背景色、圆角、字体、hover 悬浮效果</li>
+      </ul>
     </div>
   </div>
 

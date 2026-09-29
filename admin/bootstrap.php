@@ -29,7 +29,8 @@ if (Security::isSessionExpired($sessionTimeout)) {
     redirect('/admin/login.php?msg=timeout');
 }
 
-// 安全：每次后台请求刷新CSRF Token（滑动窗口）
+// 安全：CSRF Token 在会话期内保持稳定（仅首次/登录后生成一次，不随请求轮换）
+// 轮换会导致多标签页与长驻 AJAX 页面（应用中心等）拿到过期令牌，见 Security::verifyCSRFToken
 if (empty($_SESSION['csrf_token'])) {
     Security::generateCSRFToken();
 }
@@ -53,14 +54,15 @@ function adminHeader($title = '', $extraCss = '') {
     global $adminUsername, $hasNewVersion;
     $siteName = setting('site_name') ?: '懒人导航';
     $csrfToken = $_SESSION['csrf_token'] ?? '';
-    // 安全：对 $extraCss 做基本过滤（只允许 CSS 内容，防止标签注入）
-    $extraCss = $extraCss !== '' ? '<style>' . $extraCss . '</style>' : '';
+    // $extraCss：各后台页面文件硬编码传入的可信 <head> 附加 HTML（如 <link>/<style>），原样输出。
+    // 注意不可用于包裹用户输入——只允许页面作者代码传入（与整页 PHP 同级信任）
+    $extraCss = (string)$extraCss;
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
 <meta name="robots" content="noindex,nofollow">
 <title><?= Security::e($title) ?> - <?= Security::e($siteName) ?> 管理后台</title>
 <link rel="stylesheet" href="/assets/css/tabler-icons.css">
@@ -81,12 +83,30 @@ function adminHeader($title = '', $extraCss = '') {
       <a href="/admin/categories.php" class="nav-item <?= $GLOBALS['currentPage'] === 'categories' ? 'active' : '' ?>"><i class="ti ti-category"></i><span>分类管理</span></a>
       <a href="/admin/featured.php" class="nav-item <?= $GLOBALS['currentPage'] === 'featured' ? 'active' : '' ?>"><i class="ti ti-star"></i><span>推荐管理</span></a>
       <a href="/admin/review.php" class="nav-item <?= $GLOBALS['currentPage'] === 'review' ? 'active' : '' ?>"><i class="ti ti-clipboard-check"></i><span>提交审核</span></a>
+      <a href="/admin/feedback.php" class="nav-item <?= $GLOBALS['currentPage'] === 'feedback' ? 'active' : '' ?>"><i class="ti ti-messages"></i><span>反馈管理</span></a>
       <a href="/admin/stats.php" class="nav-item <?= $GLOBALS['currentPage'] === 'stats' ? 'active' : '' ?>"><i class="ti ti-chart-line"></i><span>数据统计</span></a>
       <a href="/admin/settings.php" class="nav-item <?= $GLOBALS['currentPage'] === 'settings' ? 'active' : '' ?>"><i class="ti ti-settings"></i><span>基础设置</span></a>
+      <a href="/admin/modules.php" class="nav-item <?= $GLOBALS['currentPage'] === 'modules' ? 'active' : '' ?>"><i class="ti ti-layout-grid"></i><span>模块管理</span></a>
       <a href="/admin/themes.php" class="nav-item <?= $GLOBALS['currentPage'] === 'themes' ? 'active' : '' ?>"><i class="ti ti-palette"></i><span>主题管理</span></a>
       <a href="/admin/plugins.php" class="nav-item <?= $GLOBALS['currentPage'] === 'plugins' ? 'active' : '' ?>"><i class="ti ti-puzzle"></i><span>插件管理</span></a>
+      <a href="/admin/appcenter.php" class="nav-item <?= $GLOBALS['currentPage'] === 'appcenter' ? 'active' : '' ?>"><i class="ti ti-apps"></i><span>应用中心</span></a>
       <a href="/admin/api_keys.php" class="nav-item <?= $GLOBALS['currentPage'] === 'api_keys' ? 'active' : '' ?>"><i class="ti ti-key"></i><span>API 密钥</span></a>
-      <?php Plugin::hook('admin_sidebar'); ?>
+      <?php
+        // 收集所有插件挂到后台侧边栏的菜单项，统一收进可折叠的「插件设置」分组
+        ob_start();
+        Plugin::hook('admin_sidebar');
+        $pluginSidebarHtml = trim(ob_get_clean());
+      ?>
+      <?php if ($pluginSidebarHtml !== ''): ?>
+      <div class="nav-plugin-group" id="nav-plugin-group">
+        <div class="nav-item nav-group-toggle" role="button" tabindex="0" aria-expanded="false" aria-controls="nav-plugin-group-body">
+          <i class="ti ti-package"></i><span>插件设置</span><i class="ti ti-chevron-down nav-caret"></i>
+        </div>
+        <div class="nav-group-body" id="nav-plugin-group-body" style="display:none;">
+          <?= $pluginSidebarHtml ?>
+        </div>
+      </div>
+      <?php endif; ?>
     </nav>
     <div class="sidebar-footer">
       <a href="/admin/update.php" class="nav-item <?= $GLOBALS['currentPage'] === 'update' ? 'active' : '' ?>">
@@ -103,10 +123,12 @@ function adminHeader($title = '', $extraCss = '') {
     </div>
   </aside>
 
+  <div class="sidebar-backdrop"></div>
+
   <!-- 主内容 -->
   <main class="main-content">
     <header class="topbar">
-      <button class="menu-toggle" onclick="document.body.classList.toggle('sidebar-collapsed')"><i class="ti ti-menu-2"></i></button>
+      <button class="menu-toggle" type="button" aria-label="打开菜单"><i class="ti ti-menu-2"></i></button>
       <h1 class="page-title"><?= Security::e($title) ?></h1>
       <div class="topbar-right">
         <span class="admin-info"><i class="ti ti-user"></i> <?= Security::e($adminUsername) ?></span>
@@ -125,6 +147,13 @@ function adminFooter($extraJs = '') {
 ?>
     </div>
   </main>
+  <nav class="bottom-nav" aria-label="主导航">
+    <a class="bn-item" href="/admin/"><i class="ti ti-dashboard"></i><span>仪表盘</span></a>
+    <a class="bn-item" href="/admin/sites.php"><i class="ti ti-world"></i><span>站点</span></a>
+    <a class="bn-item" href="/admin/plugins.php"><i class="ti ti-puzzle"></i><span>插件</span></a>
+    <a class="bn-item" href="/admin/settings.php"><i class="ti ti-settings"></i><span>设置</span></a>
+    <button class="bn-item bn-more" type="button" aria-label="更多菜单"><i class="ti ti-layout-grid"></i><span>更多</span></button>
+  </nav>
 </div>
 <?= $extraJs ?>
 <script>
@@ -220,15 +249,26 @@ function adminFooter($extraJs = '') {
     });
   });
 
-  // 2. 侧边栏遮罩层
-  var backdrop = document.createElement('div');
-  backdrop.className = 'sidebar-backdrop';
-  document.body.appendChild(backdrop);
+  // 2. 抽屉开关：菜单按钮 / 底部「更多」打开；遮罩 / 侧栏链接点击收起；ESC 收起
+  var backdrop = document.querySelector('.sidebar-backdrop');
+  if (!backdrop) {
+    backdrop = document.createElement('div');
+    backdrop.className = 'sidebar-backdrop';
+    document.body.appendChild(backdrop);
+  }
 
+  function openSidebar() {
+    document.body.classList.add('sidebar-collapsed');
+  }
   function closeSidebar() {
     document.body.classList.remove('sidebar-collapsed');
   }
   backdrop.addEventListener('click', closeSidebar);
+
+  var menuToggle = document.querySelector('.menu-toggle');
+  if (menuToggle) menuToggle.addEventListener('click', openSidebar);
+  var bnMore = document.querySelector('.bn-more');
+  if (bnMore) bnMore.addEventListener('click', openSidebar);
 
   // 点击侧边栏中的链接后自动收起（退出登录按钮除外）
   document.querySelectorAll('.sidebar a.nav-item').forEach(function(link) {
@@ -238,6 +278,68 @@ function adminFooter($extraJs = '') {
   // ESC 键关闭侧边栏
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') closeSidebar();
+  });
+
+  // 3. 底部 Tab 栏高亮当前页
+  var path = location.pathname.replace(/\/index\.php$/, '/');
+  document.querySelectorAll('.bottom-nav .bn-item[href]').forEach(function(a) {
+    var href = a.getAttribute('href');
+    if (href === path || (href !== '/admin/' && path.indexOf(href) === 0)) {
+      a.classList.add('active');
+    }
+  });
+})();
+</script>
+<script>
+// 后台侧边栏「插件设置」折叠分组
+(function() {
+  var group = document.getElementById('nav-plugin-group');
+  if (!group) return;
+  var toggle = group.querySelector('.nav-group-toggle');
+  var body   = group.querySelector('.nav-group-body');
+  if (!toggle || !body) return;
+
+  var STORE_KEY = 'nav_plugin_group_open';
+  function isOpen() { return group.classList.contains('open'); }
+  function setOpen(open) {
+    group.classList.toggle('open', open);
+    body.style.display = open ? 'block' : 'none';
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    try { localStorage.setItem(STORE_KEY, open ? '1' : '0'); } catch (e) {}
+  }
+  toggle.addEventListener('click', function() { setOpen(!isOpen()); });
+  toggle.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!isOpen()); }
+  });
+
+  // 默认：当前停留在某插件页（子项 active）则自动展开；否则读取上次折叠/展开记忆
+  var hasActive  = body.querySelector('.nav-item.active');
+  var remembered = null;
+  try { remembered = localStorage.getItem(STORE_KEY); } catch (e) {}
+  if (hasActive) {
+    setOpen(true);
+  } else if (remembered === '1' || remembered === '0') {
+    setOpen(remembered === '1');
+  } else {
+    setOpen(false); // 默认收起
+  }
+})();
+</script>
+<script>
+// 后台保存通知：浮动弹窗自动消失（3.5 秒后淡出，点击立即关闭；多条自动向下堆叠）
+(function() {
+  var toasts = document.querySelectorAll('.toast-popup');
+  if (!toasts.length) return;
+  var offset = 0;
+  toasts.forEach(function(t) {
+    t.style.top = (70 + offset) + 'px';
+    offset += 64;
+    var remove = function() {
+      t.classList.add('toast-hide');
+      setTimeout(function() { if (t.parentNode) t.parentNode.removeChild(t); }, 400);
+    };
+    t.addEventListener('click', remove);
+    setTimeout(remove, 3500);
   });
 })();
 </script>
@@ -251,5 +353,7 @@ function adminFooter($extraJs = '') {
  */
 function adminAlert($msg, $type = 'success') {
     $icon = $type === 'success' ? 'ti-circle-check' : ($type === 'error' ? 'ti-alert-circle' : 'ti-info-circle');
-    echo '<div class="alert alert-' . $type . '" id="auto-alert" style="transition: opacity 0.5s;"><i class="ti ' . $icon . '"></i> ' . Security::e($msg) . '</div>';
+    // 改为浮动弹窗（固定定位在吸顶栏下方，居中），由 adminFooter 统一接管自动消失
+    echo '<div class="toast-popup toast-' . $type . '" role="alert">'
+        . '<i class="ti ' . $icon . '"></i><span>' . Security::e($msg) . '</span></div>';
 }

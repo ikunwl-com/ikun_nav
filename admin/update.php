@@ -74,7 +74,7 @@ adminHeader('程序更新', '<link rel="stylesheet" href="/assets/css/update.css
 <div class="card mt-20">
   <div class="card-header">
     <span class="card-title"><i class="ti ti-archive"></i> 备份管理</span>
-    <span class="text-muted">保留最近 5 个备份，旧备份自动清理</span>
+    <span class="text-muted">保留最近 <?= (int)Updater::BACKUP_KEEP ?> 个备份，旧备份自动清理</span>
   </div>
   <?php if (empty($backups)): ?>
   <div class="empty-state">

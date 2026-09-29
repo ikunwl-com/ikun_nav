@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>懒人导航 - 本次修复上线清单</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background:#f7f8fa; color:#1f2328; margin:0; padding:32px 20px; line-height:1.7; }
+  .wrap { max-width:860px; margin:0 auto; background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:28px 32px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:#6b7280; font-size:13px; margin:0 0 24px; }
+  h2 { font-size:16px; margin:26px 0 10px; padding-left:10px; border-left:3px solid #2563eb; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { border:1px solid #e5e7eb; padding:8px 10px; text-align:left; vertical-align:top; }
+  th { background:#f3f4f6; font-weight:600; }
+  code { background:#f3f4f6; padding:1px 5px; border-radius:4px; font-size:12px; }
+  ol, ul { padding-left:22px; margin:8px 0; }
+  li { margin:4px 0; font-size:14px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; background:#dcfce7; color:#15803d; margin-left:6px; }
+  .warn { background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px 14px; font-size:13px; margin:14px 0; }
+  .ok { background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px 14px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>本次修复 · 上线清单</h1>
+  <p class="sub">2026-09-22 · 修复「插件/主题保存报 headers already sent」与「提交域名可重复提交」</p>
+
+  <h2>需要上传到线上覆盖的文件（11 个）</h2>
+  <table>
+    <tr><th style="width:38%">文件（相对站点根目录）</th><th>改了什么</th></tr>
+    <tr><td><code>admin/plugin.php</code></td><td>先缓冲执行插件 admin.php 再渲染页头 —— 报错的根因修复</td></tr>
+    <tr><td><code>admin/theme.php</code></td><td>同上（主题设置页分发器）</td></tr>
+    <tr><td><code>core/helpers.php</code></td><td><code>redirect()</code> 清缓冲 + JS 兜底；<code>isDebug()</code> 判断修正</td></tr>
+    <tr><td><code>core/SiteModel.php</code></td><td>新增域名查重：<code>normalizeDomain / normalizeUrl / findDuplicateSite</code></td></tr>
+    <tr><td><code>api/index.php</code></td><td>前台提交 + 开放 API 接入查重；补分类白名单后端校验；<strong>修 update-meta 越权</strong>（只能用站点自己登记的网址刷新）</td></tr>
+    <tr><td><code>admin/sites.php</code></td><td>后台新增/编辑站点查重拦截与提示</td></tr>
+    <tr><td><code>admin/settings.php</code></td><td>收录设置新增「禁止重复域名提交」开关（<code>submit_dedup</code>）</td></tr>
+    <tr><td><code>core/SettingsModel.php</code></td><td><code>submit_dedup</code> 默认值 1</td></tr>
+    <tr><td><code>install/do_install.php</code></td><td>新装站点写入同一默认值</td></tr>
+    <tr><td><code>core/Logger.php</code></td><td>新增日志频道 <code>site_submit</code></td></tr>
+    <tr><td><code>data/docs/index.php</code></td><td>在线文档补查重说明（可选，不影响功能）</td></tr>
+  </table>
+
+  <div class="warn"><strong>覆盖文件后，务必手动访问一次 <code>/install/upgrade_v2.php</code></strong>（宝塔站点根目录下）。这个升级页不会自动执行，但它里面的配置迁移和补表补字段都是「访问即修复」：
+    <br>· <code>plugin_submit_*</code> → <code>enable_submit / submit_*</code>（收录开关、频率限制、收录规则）
+    <br>· <code>wormhole_* / autolink_*</code> → <code>plugin_wormhole_* / plugin_auto-link_*</code>（虫洞、友链自动收录开关）
+    <br>· 缺失的数据表与字段会一并补上
+    <br>如果没跑过，库里还是旧键，核心读新键只能拿到默认值 —— 表现就是「开关怎么设都不生效」。</div>
+
+  <h2>上线后自测（3 步）</h2>
+  <ol>
+    <li><strong>插件设置</strong>：随便进一个插件的管理页（如 <code>/admin/plugin.php?p=notify</code>）改点东西保存 —— 应正常跳回并弹出绿色提示，页面完整，不再出现 headers 警告。<span class="tag">主修</span></li>
+    <li><strong>主题设置</strong>：<code>/admin/theme.php?name=default</code> 保存一次 —— 同样应正常跳转提示。</li>
+    <li><strong>重复提交</strong>：拿一个已收录的域名（换个 <code>www</code> 或 <code>http/https</code> 也行）走前台提交 —— 应提示「该域名已收录…」且不再进库；确认无重复记录后，可在「基础设置 → 收录设置」看到新开关。</li>
+  </ol>
+
+  <h2>两个坑，提前知道</h2>
+  <ul>
+    <li>查重是<strong>域名级</strong>：同域名不同栏目页（如 <code>a.com/tool1</code>、<code>a.com/tool2</code>）也会被拦。确实需要收录多栏目时，临时关掉「禁止重复域名提交」即可。</li>
+    <li>查重只认 <strong>已发布 + 待审核</strong> 的站点；已拒绝/下线的不占位，可以重新提交。</li>
+  </ul>
+
+  <h2>顺手清理历史重复数据</h2>
+  <p style="font-size:14px;">查重只拦新提交，库里已有的重复记录要自己处理。先查（表前缀按实际的改）：</p>
+  <pre style="background:#f3f4f6;border:1px solid #e5e7eb;border-radius:8px;padding:12px;overflow:auto;font-size:12px;">SELECT LOWER(TRIM(LEADING 'www.' FROM
+         SUBSTRING_INDEX(SUBSTRING_INDEX(SUBSTRING_INDEX(url,'://',-1),'/',1),':',1))) AS domain,
+       COUNT(*) AS cnt, GROUP_CONCAT(id) AS ids
+FROM nav_sites
+WHERE status IN ('published','pending')
+GROUP BY domain HAVING cnt &gt; 1;</pre>
+  <p style="font-size:14px;">确认无误后，把多余的 id 下线或删除即可。</p>
+
+  <div class="warn">上传前建议先备份被覆盖的 11 个文件；线上若开了 opcache，覆盖后需重启 PHP-FPM 或等缓存过期。</div>
+</div>
+</body>
+</html>

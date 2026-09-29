@@ -13,6 +13,14 @@
 require_once __DIR__ . '/../core/bootstrap.php';
 require_once __DIR__ . '/../core/BlacklistModel.php';
 
+// 插件自治：wormhole 插件未启用则虫洞传送功能不可用（联盟代码引用本页）
+if (!Plugin::isEnabled('wormhole')) {
+    http_response_code(404);
+    exit;
+}
+// 模型已迁入插件目录（原 core/WormholeModel.php 已移除）
+require_once __DIR__ . '/../plugins/wormhole/WormholeModel.php';
+
 // 获取来源 URL（需要解码）
 $ref = isset($_GET['ref']) ? urldecode($_GET['ref']) : '';
 
@@ -37,16 +45,10 @@ $domain = '';
 if (!empty($ref)) {
     $domain = parse_url($ref, PHP_URL_HOST);
     if ($domain) {
-        // 全局 IP 屏蔽：开启后拒绝所有纯 IP 地址的自动收录
-        if (setting('block_all_ip', '0') === '1' && filter_var($domain, FILTER_VALIDATE_IP) !== false) {
-            $domain = ''; // 清空，跳过后续自动收录逻辑
-        }
-        // 黑名单拦截：IP 或域名命中则跳过自动加入逻辑
-        if ($domain) {
-            $blacklist = new BlacklistModel();
-            if ($blacklist->isBlocked(Security::getClientIP(), $domain)) {
-                $domain = ''; // 清空，跳过后续自动收录逻辑
-            }
+        // 全局 IP 屏蔽 + 黑名单拦截：走核心统一入口（与提交收录 / 友链自动收录同一套规则）
+        $screen = BlacklistModel::screenRequest(Security::getClientIP(), $domain);
+        if (!empty($screen['blocked'])) {
+            $domain = ''; // 清空，跳过后续自动加入逻辑
         }
     }
     if ($domain) {
@@ -71,7 +73,7 @@ if (!empty($ref)) {
                 $matchedCatId = $fallbackCat ? (int)$fallbackCat['id'] : 1;
             }
             
-            $wormholeNeedReview = setting('wormhole_need_review', '0') === '1';
+            $wormholeNeedReview = Plugin::config('wormhole', 'need_review', '0') === '1';
             $siteId = $siteModel->create([
                 'name' => $domain,
                 'url' => 'https://' . $domain,

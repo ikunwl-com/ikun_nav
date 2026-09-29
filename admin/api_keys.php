@@ -307,9 +307,9 @@ if ($msg) { adminAlert(getMsg($msg), $msgType === 'error' ? 'error' : 'success')
         ✅ 开放 API 统一以 <code>open/</code> 开头，必须携带 API Key。除查询外，已提供
         <strong>发布（open/submit）、编辑（open/site/update）、删除（open/site/delete）以及分类的新增/编辑/删除</strong>，
         App、小程序、前台自定义提交页都可直接调用，无需 CSRF。
-        <br>✅ 内置插件（文章 / 虫洞联盟 / 友情链接 / 蜘蛛来访）在对应插件<strong>启用后</strong>，
+        <br>✅ 内置插件（文章 / 虫洞联盟 / 友情链接）在对应插件<strong>启用后</strong>，
         其 <code>open/插件名/*</code> 接口会自动注册并出现在下方清单与示例中；停用后自动失效。
-        <br>📄 完整对接文档（可直接发给开发方）：<code>data/docs/api-guide.md</code>（在线版文档第六章 6.1 同步更新）。
+        <br>📄 完整对接文档（可直接发给开发方）：<code>data/docs/api-guide.md</code>（在线版文档第七章 7.1 同步更新）。
       </p>
     </div>
 
@@ -318,7 +318,7 @@ if ($msg) { adminAlert(getMsg($msg), $msgType === 'error' ? 'error' : 'success')
     <pre>curl -H "X-API-Key: &lt;你的API Key&gt;" "<?= Security::e($apiSiteUrl) ?>/api/open/sites?page=1&amp;limit=20"</pre>
 
     <h4>2. 请求与响应约定</h4>
-    <ul>
+    <ul style="padding: revert;">
       <li>接口地址：<code><?= Security::e($apiSiteUrl) ?>/api/{endpoint}</code>（伪静态 /api/{endpoint} 亦可），端点形如 <code>open/sites</code></li>
       <li>GET 接口用 URL 参数；POST 接口用 JSON 请求体（<code>Content-Type: application/json</code>），编辑类接口支持部分更新（传哪些字段改哪些）</li>
       <li>成功响应：<code>{success:true, code:0, message:"ok", data:{...}}</code>；失败响应：<code>{success:false, code:错误码, message:"原因"}</code></li>
@@ -327,14 +327,14 @@ if ($msg) { adminAlert(getMsg($msg), $msgType === 'error' ? 'error' : 'success')
     </ul>
 
     <h4>3. 限流响应头</h4>
-    <ul>
+    <ul style="padding: revert;">
       <li><code>X-RateLimit-Limit</code> - 当前周期限制次数</li>
       <li><code>X-RateLimit-Remaining</code> - 当前周期剩余次数</li>
       <li><code>X-RateLimit-Reset</code> - 限流重置时间戳</li>
     </ul>
 
     <h4>4. 错误码说明</h4>
-    <ul>
+    <ul style="padding: revert;">
       <li><code>40101</code> - 缺少 API Key</li>
       <li><code>40102</code> - API Key 无效或已过期</li>
       <li><code>42901</code> - 调用频率超出限制</li>
@@ -345,7 +345,7 @@ if ($msg) { adminAlert(getMsg($msg), $msgType === 'error' ? 'error' : 'success')
     </ul>
 
     <h4>5. 完整接口清单</h4>
-    <p class="text-muted">核心接口覆盖查询 / 发布 / 编辑 / 删除 / 分类管理；内置插件（文章、虫洞联盟、友情链接、蜘蛛来访等）的接口随插件启用状态自动出现在下方（见「插件状态」列，未启用插件在后台启用后自动生效）。</p>
+    <p class="text-muted">核心接口覆盖查询 / 发布 / 编辑 / 删除 / 分类管理；内置插件（文章、虫洞联盟、友情链接等）的接口随插件启用状态自动出现在下方（见「插件状态」列，未启用插件在后台启用后自动生效）。</p>
 
     <?php foreach ($openCoreGroups as $group => $defs): ?>
     <h5 class="doc-group"><?= Security::e($group) ?></h5>
@@ -367,7 +367,7 @@ if ($msg) { adminAlert(getMsg($msg), $msgType === 'error' ? 'error' : 'success')
     <?php endforeach; ?>
 
     <?php if (empty($openPluginGroups)): ?>
-    <p class="text-muted">尚未发现插件接口声明（plugins/*/api.php）。启用文章 / 虫洞联盟 / 友情链接 / 蜘蛛来访等内置插件后，其接口会自动出现在此处。</p>
+    <p class="text-muted">尚未发现插件接口声明（plugins/*/api.php）。启用文章 / 虫洞联盟 / 友情链接等内置插件后，其接口会自动出现在此处。</p>
     <?php else: foreach ($openPluginGroups as $group => $defs): ?>
     <h5 class="doc-group"><?= Security::e($group) ?></h5>
     <table class="data-table">
@@ -417,8 +417,8 @@ if ($msg) { adminAlert(getMsg($msg), $msgType === 'error' ? 'error' : 'success')
     <?php endforeach; ?>
 
     <h4>7. 常见对接场景</h4>
-    <ul>
-      <li><strong>App / 小程序读数据</strong>：<code>open/sites</code>、<code>open/site</code>、<code>open/site/related</code>、<code>open/featured</code>、<code>open/rank</code>、<code>open/search</code>、<code>open/categories</code>、<code>open/stats</code>，以及启用插件后的文章 / 虫洞 / 友链 / 蜘蛛查询接口</li>
+    <ul style="padding: revert;">
+      <li><strong>App / 小程序读数据</strong>：<code>open/sites</code>、<code>open/site</code>、<code>open/site/related</code>、<code>open/featured</code>、<code>open/rank</code>、<code>open/search</code>、<code>open/categories</code>、<code>open/stats</code>，以及启用插件后的文章 / 虫洞 / 友链查询接口</li>
       <li><strong>App / 小程序 / 合作方直接发布与管理</strong>：<code>open/submit</code> 发布，<code>open/site/update</code> 编辑，<code>open/site/delete</code> 删除，<code>open/category/create|update|delete</code> 维护分类，插件（文章等）发布 / 编辑 / 删除同理</li>
       <li><strong>前台提交网站</strong>：提交页直接调用 <code>open/submit</code>（无需 CSRF）；提交前可用 <code>open/site/check</code> 检测是否已收录 / 查审核状态</li>
       <li><strong>收录进度查询</strong>：<code>open/site/check?url=https://example.com</code> 返回 <code>found/status(待审核|已收录)/status_text</code></li>

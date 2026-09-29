@@ -51,6 +51,52 @@ class BlacklistModel
     }
 
     /**
+     * 统一收录闸门：所有「自动/手工收录」入口都应该先过这一道
+     *
+     * 三道规则一次判完，避免各处各写一遍（历史上虫洞、友链自动收录各抄了一份，
+     * 而「提交收录」干脆漏掉了 —— 黑名单等于形同虚设）：
+     *   ① 全局 IP 屏蔽开启时，纯 IP 地址的来源一律拒绝；
+     *   ② 来源 IP 在黑名单中 → 拒绝；
+     *   ③ 来源域名在黑名单中（含父域匹配）→ 拒绝。
+     *
+     * @param string $ip     客户端 IP（可空）
+     * @param string $domain 来源域名，也接受完整 URL（内部自动提取域名）
+     * @return array{blocked:bool, reason:string, message:string}
+     */
+    public static function screenRequest(string $ip = '', string $domain = ''): array
+    {
+        $domain = trim((string)$domain);
+        if ($domain !== '') {
+            $domain = Security::extractDomain($domain);
+        }
+        $ip = trim((string)$ip);
+
+        // ① 全局 IP 屏蔽：开启后不接受纯 IP 形式的来源
+        if ($domain !== '' && setting('block_all_ip', '0') === '1'
+            && filter_var($domain, FILTER_VALIDATE_IP) !== false) {
+            return [
+                'blocked' => true,
+                'reason'  => 'block_all_ip',
+                'message' => '已开启全局 IP 屏蔽，不接受纯 IP 地址的收录',
+            ];
+        }
+
+        $self = new self();
+
+        // ② IP 黑名单
+        if ($ip !== '' && $self->isIpBlocked($ip)) {
+            return ['blocked' => true, 'reason' => 'ip', 'message' => '该 IP 已被加入黑名单'];
+        }
+
+        // ③ 域名黑名单（含父域匹配：屏蔽 example.com 即屏蔽 site.example.com）
+        if ($domain !== '' && $self->isDomainBlocked($domain)) {
+            return ['blocked' => true, 'reason' => 'domain', 'message' => '该域名已被加入黑名单'];
+        }
+
+        return ['blocked' => false, 'reason' => '', 'message' => ''];
+    }
+
+    /**
      * 检查 IP 是否在黑名单中
      */
     public function isIpBlocked(string $ip): bool

@@ -73,10 +73,11 @@ spl_autoload_register(function (string $class) {
 // 统一日志工具（必须放在自动加载之后）
 require_once __DIR__ . '/Logger.php';
 
-// 初始化插件系统（扫描并加载已启用的插件）
-Plugin::init();
-
-// 调试模式：config.php 未定义时，从数据库读取或默认关闭
+// ========== 调试模式（必须先于插件初始化确定）==========
+// 插件加载失败、钩子执行异常都要经 Logger 记录，而 error_reporting / display_errors
+// 决定这些报错是"被安静记进日志"还是"直接吐到页面上"。所以先把调试开关定下来，
+// 再去加载插件，避免插件阶段的错误落在"还没设置好的"错误级别上。
+// config.php 未定义 APP_DEBUG 时，从数据库读取或默认关闭。
 if (!defined('APP_DEBUG')) {
     // 尝试从数据库读取调试模式设置
     try {
@@ -97,10 +98,42 @@ if (APP_DEBUG) {
     ini_set('display_errors', '0');
 }
 
-// 已加载 config.php 但数据库可能未配置，二次校验
+// ========== 可用性守卫（必须先于插件初始化）==========
+// config.php 存在只说明"填过数据库信息"，并不代表库真的连得上：
+// 换库、库被删、表还没建好都算。旧版把 Plugin::init() 放在这个判断之前，
+// 于是插件扫描一读 settings 表就抛错，用户看到的是白屏 500 而拿不到安装引导。
+// 这里先探一次，连不上就老实回安装页；在安装页内则直接返回，
+// 不加载插件（安装流程与插件系统不该互相抢数据库）。
 if (!isInstalled()) {
     if (strpos($script, '/install/') === false) {
         header('Location: /install/');
         exit;
     }
+    return; // 在安装页面：跳过插件初始化，交给安装脚本继续
 }
+
+// ========== 初始化插件系统（放在最后）==========
+// 走到这里数据库已验证可用、调试开关已生效，插件自身的加载错误才能被正确
+// 记录到日志，而不是把整个站点打崩。
+Plugin::init();
+
+// ========== 核心自带功能的前台注入点（寄生在钩子上，不写进主题模板）==========
+// 「提交站点」按钮原由 submit 插件挂 search_bar_after 注入，2026-09-20 该功能收归核心。
+// 核心自己也走同一个钩子（Plugin::registerHook 就是个静态登记表，插件能调核心也能调），
+// 好处：任何主题只要在搜索栏后调用 Plugin::hook('search_bar_after') 就能拿到这个按钮，
+// 换肤、第三方主题都不必各写一遍；开关仍在「基础设置 → 收录设置」。
+Plugin::registerHook('search_bar_after', function (): void {
+    if (setting('enable_submit', '1') !== '1') {
+        return;
+    }
+    $url = Rewrite::url('submit');
+    echo '<a href="' . Security::eAttr($url) . '" class="submit-btn">'
+       . '<i class="ti ti-plus"></i> 提交站点</a>';
+}, 10);
+
+// 模块系统（core/ModuleModel.php）不自动插入主题任何位置：
+// 站长在后台「模块管理」创建模块并设置唯一标识，主题在模板中按需调用即可，
+// 即在模板里用 PHP 标签包住 module('hot_sites') 这样的调用。
+// 这样模块的摆放位置由主题决定，主题升级/换肤不会与站长配置互相打架。
+// 【注意】本文件任何注释里都不要出现 PHP 结束标记，否则会提前退出 PHP 模式、
+// 把后续源码当 HTML 输出到页面上（完整调用示例见 data/docs/theme-dev.md）。

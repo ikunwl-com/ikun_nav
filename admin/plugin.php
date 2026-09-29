@@ -36,6 +36,21 @@ $info = Plugin::getInfo($pluginName);
 $pageTitle = $info['title'] ?? '插件管理';
 $currentPage = $pluginName;
 
-adminHeader($pageTitle);
+// ========== 执行顺序：先让插件处理请求，再渲染页头 ==========
+// 插件 admin.php 的标准写法是「文件顶部处理 POST（保存后 redirect 回本页）→ 下面输出 HTML」，
+// 而本分发器负责给它套上统一的页头页脚。如果按字面顺序先 adminHeader() 再 include，
+// 插件里的 redirect() 就会在页面已输出之后调用 header()，触发
+// "Cannot modify header information - headers already sent"：跳转失效 + 脚本立刻 exit，
+// 用户看到的是「页面渲染一半卡住」（数据其实已经存进去了）。
+//
+// 解决办法：先用输出缓冲把插件整段执行的结果接住 —— 缓冲期间响应头还没真正发出，
+// header() 依旧可用。于是：
+//   · 插件在处理 POST 时 redirect() → 缓冲内容被丢弃、跳转正常生效（redirect() 会自己清缓冲）；
+//   · 正常渲染 → 拿到的缓冲内容放到页头之后输出，页面结构不变。
+ob_start();
 require_once $adminFile;
+$pluginContent = ob_get_clean();
+
+adminHeader($pageTitle);
+echo $pluginContent;
 adminFooter();

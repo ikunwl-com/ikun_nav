@@ -71,13 +71,13 @@ $customFooterCode = (string)Theme::config('custom_footer_code', '');
 
       <div class="form-group" style="padding:0 16px;">
         <label>自定义 CSS</label>
-        <textarea name="custom_css" class="form-input" rows="10" style="font-family:Consolas,Menlo,monospace;font-size:12px;" placeholder="/* 例：把导航主色调成红色 */&#10;.site-header { background: #e11d48; }"><?= Security::e($customCss) ?></textarea>
+        <textarea name="custom_css" class="form-input" rows="10" style="font-family:Consolas,Menlo,monospace;font-size:12px;" placeholder="/* 例：把导航主色调成红色 */&#10;.site-header { background: #e11d48; }"><?= Security::eTextarea($customCss) ?></textarea>
         <div class="form-help">写入页面 &lt;head&gt; 的 &lt;style&gt; 中，可覆盖本主题默认样式。留空则输出空样式。</div>
       </div>
 
       <div class="form-group" style="padding:0 16px;">
         <label>页脚统计代码 / 自定义 HTML</label>
-        <textarea name="custom_footer_code" class="form-input" rows="6" style="font-family:Consolas,Menlo,monospace;font-size:12px;" placeholder="&lt;!-- 例：百度统计 / 51LA / 51统计 --&gt;&#10;&lt;script&gt;&#10;var _hmt = _hmt || [];&#10;&lt;/script&gt;"><?= Security::e($customFooterCode) ?></textarea>
+        <textarea name="custom_footer_code" class="form-input" rows="6" style="font-family:Consolas,Menlo,monospace;font-size:12px;" placeholder="&lt;!-- 例：百度统计 / 51LA / 51统计 --&gt;&#10;&lt;script&gt;&#10;var _hmt = _hmt || [];&#10;&lt;/script&gt;"><?= Security::eTextarea($customFooterCode) ?></textarea>
         <div class="form-help">输出到 &lt;/body&gt; 之前，允许 script 标签；自动过滤 on* 事件属性与 javascript:/data: 危险协议。</div>
       </div>
 

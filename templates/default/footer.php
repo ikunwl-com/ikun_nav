@@ -26,7 +26,7 @@ echo Security::cleanHtml($extraHead);
     showWeight: <?= (int)$showWeight ?>,
     searchUrl:  '<?= Theme::url('search') ?>',
     homeUrl:    '<?= Theme::url('home') ?>',
-    submitUrl:  '<?= Theme::url('submit') ?>',
+    submitUrl:  '<?= setting('enable_submit', '1') === '1' ? Theme::url('submit') : '' ?>',
     categoryUrlTemplate: categoryUrlTemplate,
     siteUrlTemplate:     siteUrlTemplate
   };
@@ -189,10 +189,13 @@ echo Security::cleanHtml($extraHead);
     <!-- 默认底部 -->
     <nav class="footer-nav">
       <a href="<?= Theme::url('home') ?>" class="primary"><?= Theme::e($settings['site_name'] ?? '首页') ?></a>
+      <?php if (setting('enable_submit', '1') === '1'): ?>
       <span class="sep">|</span>
       <a href="<?= Theme::url('submit') ?>" class="secondary">提交站点</a>
-      <span class="sep">|</span>
-      <a href="/wormhole/" target="_blank" class="primary" title="探索全联盟站点">🌀 虫洞联盟</a>
+      <?php endif; ?>
+      <?php /* 底部导航扩展点：插件经 Plugin::registerHook('footer_nav', ...) 追加自己的链接。
+               以前这里写死判断虫洞插件，2026-09-20 改为通用钩子，插件停用即消失。 */ ?>
+      <?php Plugin::hook('footer_nav'); ?>
     </nav>
     <p class="footer-copy"><?= Theme::e($settings['site_name'] ?? '') ?> · <?= Theme::e($settings['site_slogan'] ?? '') ?></p>
   <?php endif; ?>

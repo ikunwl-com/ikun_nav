@@ -132,12 +132,20 @@ $defaultSettings = [
     'enable_submit'       => '1',
     'need_review'         => '1',
     'show_weight'         => '1',
+    // 收录设置（核心自带功能：提交收录页、频率限制、收录规则等）
+    'submit_default_category' => '0',
+    'submit_require_category' => '1',
+    'submit_category_ids'     => '',
+    'submit_rate_limit'       => '5',
+    'submit_tdk_rate_limit'   => '10',
+    'submit_dedup'            => '1',
+    'submit_rules'            => '',
     'admin_email'         => $adminEmail,
     'api_key_5118'        => '',
     'site_url'            => '',
     'debug_mode'          => '0',
     'default_per_page'    => '12',
-    // 主题默认配置（伪静态 URL 格式由 Rewrite 核心类提供默认值，rewrite 插件启用时写入数据库）
+    // 主题默认配置（伪静态 URL 格式由核心 Rewrite 类提供默认值，站长可在后台「伪静态设置」中覆盖）
     'current_theme'       => 'default',
     // 安全设置
     'session_timeout'          => '3600',
@@ -159,6 +167,42 @@ $passHash = password_hash($adminPass, PASSWORD_BCRYPT);
 
 $adminStmt = $pdo->prepare("INSERT INTO `{$adminTbl}` (username, password_hash, email, status) VALUES (?, ?, ?, 1)");
 $adminStmt->execute([$adminUser, $passHash, $adminEmail]);
+
+// 5.1 创建默认模块（核心模块系统）
+// 程序装好即自带「导航栏」「友情链接」两个模块，主题调用 module('main_nav') / module('friend_links') 展示；
+// 站长可在后台「模块管理」继续增删改，或由主题的 modules.json 额外导入
+$moduleTbl = $dbPrefix . 'modules';
+$defaultModules = [
+    [
+        'ident' => 'main_nav', 'name' => '导航栏', 'type' => 'nav', 'sort_order' => 1,
+        'config' => ['links' => [
+            ['name' => '首页', 'url' => '/'],
+            ['name' => '提交网站', 'url' => '/submit/'],
+        ]],
+    ],
+    [
+        'ident' => 'friend_links', 'name' => '友情链接', 'type' => 'friendlink', 'sort_order' => 2,
+        'config' => ['limit' => 50],
+    ],
+];
+try {
+    // INSERT IGNORE：重复安装时按 ident 唯一键幂等跳过，不打断安装流程
+    $moduleStmt = $pdo->prepare(
+        "INSERT IGNORE INTO `{$moduleTbl}` (ident, name, type, config, sort_order, status, source)
+         VALUES (?, ?, ?, ?, ?, 1, '')"
+    );
+    foreach ($defaultModules as $mod) {
+        $moduleStmt->execute([
+            $mod['ident'],
+            $mod['name'],
+            $mod['type'],
+            json_encode($mod['config'], JSON_UNESCAPED_UNICODE),
+            $mod['sort_order'],
+        ]);
+    }
+} catch (\Throwable $e) {
+    // 默认模块写入失败不应阻断安装（模块表由后续步骤或升级脚本保证存在）
+}
 
 // 6. 生成配置文件（根目录）
 // 计算网站URL
@@ -240,7 +284,8 @@ function getTableSQL(string $prefix): array
         // 站点表
         "CREATE TABLE IF NOT EXISTS `{$prefix}sites` (
             id INT PRIMARY KEY AUTO_INCREMENT,
-            name VARCHAR(100) NOT NULL COMMENT '站点名称',
+            name VARCHAR(100) NOT NULL COMMENT '站点名称(主标题)',
+            subtitle VARCHAR(200) NOT NULL DEFAULT '' COMMENT '副标题',
             url VARCHAR(500) NOT NULL COMMENT '站点网址',
             category_id INT NOT NULL COMMENT '所属分类ID',
             description TEXT COMMENT '站点描述',
@@ -257,6 +302,9 @@ function getTableSQL(string $prefix): array
             clicks_out INT DEFAULT 0 COMMENT '点出统计（排行榜用）',
             status ENUM('published','pending','rejected','offline') DEFAULT 'pending' COMMENT '状态',
             submit_ip VARCHAR(50) DEFAULT '' COMMENT '提交者IP',
+            submit_email VARCHAR(100) NOT NULL DEFAULT '' COMMENT '提交者邮箱（审核结果通知用）',
+            // 注：虫洞联盟的 wormhole_* 字段不在这里建了 —— 2026-09-20 起随插件走，
+            // 由 plugins/wormhole/schema.php 声明、插件启用时自动添加（见该文件头部说明）。
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_category (category_id),
@@ -264,7 +312,7 @@ function getTableSQL(string $prefix): array
             INDEX idx_featured (is_featured),
             INDEX idx_views (views),
             INDEX idx_created (created_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='站点主表';",
 
         // 分类表
         "CREATE TABLE IF NOT EXISTS `{$prefix}categories` (
@@ -278,7 +326,7 @@ function getTableSQL(string $prefix): array
             seo_title VARCHAR(200) DEFAULT '' COMMENT 'SEO标题',
             seo_desc TEXT COMMENT '分类描述',
             fill_sort ENUM('newest','views','br') DEFAULT 'newest' COMMENT '补位排序方式'
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='分类表';",
 
         // 推荐关系表
         "CREATE TABLE IF NOT EXISTS `{$prefix}site_features` (
@@ -290,14 +338,14 @@ function getTableSQL(string $prefix): array
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uk_site_cat (site_id, category_id),
             INDEX idx_category (category_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='推荐关系表';",
 
         // 设置表
         "CREATE TABLE IF NOT EXISTS `{$prefix}settings` (
             setting_key VARCHAR(100) PRIMARY KEY,
             setting_value TEXT,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统配置表';",
 
         // 管理员表
         "CREATE TABLE IF NOT EXISTS `{$prefix}admins` (
@@ -308,7 +356,7 @@ function getTableSQL(string $prefix): array
             status TINYINT DEFAULT 1 COMMENT '状态(1=正常,0=禁用)',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='管理员账号表';",
 
         // 站点评分表
         "CREATE TABLE IF NOT EXISTS `{$prefix}site_ratings` (
@@ -319,13 +367,13 @@ function getTableSQL(string $prefix): array
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uk_site_ip (site_id, ip),
             INDEX idx_site (site_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户评分记录表';",
 
         // 已删除站点ID回收队列（用于创建时优先复用空缺ID）
         "CREATE TABLE IF NOT EXISTS `{$prefix}deleted_ids` (
             id INT PRIMARY KEY,
             deleted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='已删除站点ID回收队列';",
 
         // 站点反馈表
         "CREATE TABLE IF NOT EXISTS `{$prefix}site_feedback` (
@@ -339,9 +387,54 @@ function getTableSQL(string $prefix): array
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_site (site_id),
             INDEX idx_status (status)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='站点问题反馈表';",
 
-        // 黑名单表（由 wormhole / auto-link 插件启用时创建，不在核心安装时创建）
+        // 黑名单表（核心安全能力：拦截自动收录 / 自动加入联盟的 IP 与域名；
+        // 由核心 BlacklistModel 读写，wormhole / auto-link 等插件直接调用）
+        "CREATE TABLE IF NOT EXISTS `{$prefix}blacklist` (
+            id INT PRIMARY KEY AUTO_INCREMENT,
+            type ENUM('ip','domain') NOT NULL COMMENT '屏蔽类型',
+            value VARCHAR(200) NOT NULL COMMENT '屏蔽值（IP或域名）',
+            remark VARCHAR(200) DEFAULT '' COMMENT '备注说明',
+            created_by INT DEFAULT 0 COMMENT '创建者管理员ID',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            status TINYINT DEFAULT 1 COMMENT '状态(1=启用,0=禁用)',
+            UNIQUE KEY uk_type_value (type, value),
+            INDEX idx_type (type),
+            INDEX idx_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='黑名单表';",
+
+        // 友情链接表（核心自带功能：后台「友情链接」管理，前台由模块系统的 friendlink 类型模块展示）
+        "CREATE TABLE IF NOT EXISTS `{$prefix}friendlinks` (
+            id INT PRIMARY KEY AUTO_INCREMENT,
+            name VARCHAR(100) NOT NULL COMMENT '友链名称',
+            url VARCHAR(500) NOT NULL COMMENT '友链链接',
+            css_class VARCHAR(200) DEFAULT '' COMMENT '自定义CSS类名(填写则输出,不填则不输出)',
+            icon VARCHAR(500) DEFAULT '' COMMENT '图标URL或Tabler图标类名(填写则显示,不填则不显示)',
+            sort_order INT DEFAULT 0 COMMENT '排序(越小越靠前)',
+            status TINYINT DEFAULT 1 COMMENT '状态(1=显示,0=隐藏)',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_status (status),
+            INDEX idx_sort (sort_order)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='友情链接表';",
+
+        // 模块表（核心模块系统：导航栏/友情链接/最新收录/最热收录/最新文章/最热文章/站长推荐/自定义HTML 等，
+        // 由核心 ModuleModel 读写，站长在后台自定义后由主题按 ident 调用显示；
+        // 主题自带 modules.json 时，切换主题会自动把其中模块导入本表）
+        "CREATE TABLE IF NOT EXISTS `{$prefix}modules` (
+            id INT PRIMARY KEY AUTO_INCREMENT,
+            ident VARCHAR(50) NOT NULL DEFAULT '' COMMENT '模块标识（主题调用用，唯一）',
+            name VARCHAR(100) NOT NULL DEFAULT '' COMMENT '模块标题',
+            type VARCHAR(30) NOT NULL DEFAULT 'html' COMMENT '模块类型',
+            config TEXT COMMENT '模块配置（JSON）',
+            sort_order INT DEFAULT 0 COMMENT '排序（越小越靠前）',
+            status TINYINT DEFAULT 1 COMMENT '状态(1=启用,0=禁用)',
+            source VARCHAR(50) NOT NULL DEFAULT '' COMMENT '来源（主题名，空=站长手动创建）',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uk_ident (ident),
+            INDEX idx_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='模块表';",
 
         // 站点日统计表（趋势图数据源）
         "CREATE TABLE IF NOT EXISTS `{$prefix}site_daily_stats` (
@@ -355,7 +448,7 @@ function getTableSQL(string $prefix): array
             UNIQUE KEY uk_site_date (site_id, stat_date),
             INDEX idx_site_id (site_id),
             INDEX idx_stat_date (stat_date)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='站点日统计表';",
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='站点日统计表(趋势图数据源)';",
 
         // 文章表（由 article 插件启用时创建，不在核心安装时创建）
     ];

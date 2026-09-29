@@ -23,6 +23,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (Theme::set($themeName)) {
             $msg = '主题已切换';
             Logger::log('admin_setting', "切换主题 admin_id={$adminId} IP={$ip} theme={$themeName}");
+
+            // 主题自带 modules.json 时会在切换过程中自动导入模块，这里把结果一并提示
+            $imp = Theme::lastModuleImport();
+            if (is_array($imp) && ($imp['imported'] ?? 0) > 0) {
+                $msg .= "；已自动导入该主题的 " . (int)$imp['imported'] . " 个模块";
+                Logger::log('admin_setting', "主题模块自动导入 admin_id={$adminId} IP={$ip} theme={$themeName} imported={$imp['imported']} skipped={$imp['skipped']}");
+            }
         } else {
             $msg = '主题切换失败：主题不存在';
             $msgType = 'error';
@@ -74,9 +81,9 @@ if ($msg) { adminAlert($msg, $msgType); }
       <div class="theme-info">
         <h3><?= Security::e($info['title'] ?? $name) ?>
           <?php
-            // 来源标签：应用中心启用时按安装来源显示 官方/第三方/自定义
-            $themeSrc = (function_exists('appcenter_origin') && function_exists('appcenter_display_label'))
-                ? appcenter_display_label('theme', $name, false) : '';
+            // 来源标签：按安装来源显示 官方/第三方/自定义（应用中心自 v1.9 起为核心自带功能）
+            $themeSrc = class_exists('AppCenter')
+                ? AppCenter::display_label('theme', $name, false) : '';
             if ($themeSrc !== ''):
               $tColor = $themeSrc === '第三方' ? '#7c3aed' : ($themeSrc === '自定义' ? '#b45309' : '#16a34a');
               $tBg    = $themeSrc === '第三方' ? '#ede9fe' : ($themeSrc === '自定义' ? '#fef3c7' : '#dcfce7');

@@ -20,15 +20,13 @@ return [
             KEY `idx_type` (`type`),
             KEY `idx_status` (`status`),
             KEY `idx_created` (`created_at`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='邮件发送日志'"
     ],
 
     // 向已有表添加字段
-    'columns' => [
-        'sites' => [
-            'submit_email' => "VARCHAR(100) NOT NULL DEFAULT '' COMMENT '提交者邮箱（审核结果通知用）'"
-        ],
-    ],
+    // 注：sites.submit_email 字段已在核心 install/upgrade 中声明（sites 主表），
+    //     本插件仅是读取方，不再声明，避免插件卸载时误删核心在用字段
+    'columns' => [],
 
     // 默认配置项
     'config' => [
@@ -48,5 +46,10 @@ return [
         'plugin_notify_on_feedback'       => '1',
         'plugin_notify_on_approve'        => '1',
         'plugin_notify_on_reject'         => '1',
+        // 审核结果通知模板（发给提交者，留空使用内置默认；支持 {site_name}/{site_url}/{site_title}）
+        'plugin_notify_approved_subject'  => '',
+        'plugin_notify_approved_content'  => '',
+        'plugin_notify_rejected_subject'  => '',
+        'plugin_notify_rejected_content'  => '',
     ],
 ];

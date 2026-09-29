@@ -1,0 +1,11 @@
+{
+  "name": "hello-world",
+  "title": "Hello World 示例插件",
+  "version": "1.0.0",
+  "author": "懒人导航",
+  "description": "最小可运行插件骨架：注册自己的伪静态路由、自带页面模板、声明一条配置、贡献一条 sitemap",
+  "main_file": "include.php",
+  "schema_file": "schema.php",
+  "hooks": ["rewrite_routes", "route_dispatch", "sitemap_urls", "footer_nav"],
+  "builtin": false
+}

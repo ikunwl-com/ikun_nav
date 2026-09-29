@@ -37,8 +37,10 @@ data/logs/
 ## 日志频道清单
 
 > 所有频道默认开启；后台可逐频道关闭（见下）。除内置频道外，代码中可写任意自定义频道，未配置开关的频道默认开启。
+>
+> **频道按归属声明，不在后台写死**：核心频道由 `core/Logger.php` 的 `Logger::coreChannels()` 声明；插件频道由插件自己通过 `log_channels` 过滤器注册。所以下面清单里带「插件」标记的分组（虫洞联盟、友链自动收录、多用户等）**只在对应插件启用时才出现在后台列表中**，停用即隐藏、重新启用即恢复（开关配置永不丢失）。
 
-### 虫洞联盟频道
+### 虫洞联盟频道（wormhole 插件提供）
 
 | 频道名 | 用途 |
 |--------|------|
@@ -46,12 +48,21 @@ data/logs/
 | `wormhole_check` | 虫洞每日检测 |
 | `wormhole_model` | 虫洞模型操作 |
 | `wormhole_display` | 联盟成员列表展示 |
+| `admin_wormhole` | 后台联盟管理操作 |
+| `admin_blacklist` | 后台黑名单管理 |
 
-### 友链自动收录频道
+### 友链自动收录频道（auto-link 插件提供）
 
 | 频道名 | 用途 |
 |--------|------|
 | `autolink` | 自动收录全流程（抓取/回链/TDK/收录/拦截原因） |
+
+### 其他插件频道
+
+| 频道名 | 插件 | 用途 |
+|--------|------|------|
+| `multiuser` | multiuser | 注册 / 登录 / 支付 / 短信 / 实名 |
+| `appcenter` | appcenter | 应用中心安装 / 升级 / 下载 |
 
 ### 安全风控频道
 
@@ -247,11 +258,107 @@ du -sh /www/wwwroot/site.ikunwl.com/data/logs/*/*
 
 ---
 
+## 目录属主与计划任务执行用户（重要）
+
+日志目录由**第一个写日志的进程**创建，`data/logs/YYYYMMDD` 的属主就是该进程的运行用户。
+
+- 前台/后台访问触发 → PHP-FPM（一般 `www`）→ 属主 `www:www` ✅
+- **计划任务 / crontab / 宝塔计划任务用 root 跑 CLI 脚本**（如 `plugins/wormhole/cron_check.php`）→ 属主 `root:root` ⚠️
+
+一旦当天目录是 `root:root 755`，白天 `www` 用户对它**没有写权限**（755 只有属主可写），
+`file_put_contents` 会被静默吞掉 —— 表现为当天日志大面积缺失，且后台看不出任何异常。
+
+### 排查
+
+```bash
+ls -ld data/logs/$(date +%Y%m%d)
+# 期望：drwxr-xr-x  www www  ...
+# 异常：drwxr-xr-x  root root ...
+```
+
+### 解决（三选一，推荐第 1 种）
+
+**1. 计划任务改用 www 用户执行（根治）**
+
+宝塔面板：计划任务 → 编辑 → 「执行用户」选 `www`。
+
+crontab：
+
+```bash
+0 3 * * * su -s /bin/bash -c "php /www/wwwroot/站点目录/plugins/wormhole/cron_check.php" www
+```
+
+**2. 修复已有目录属主（一次性 + 定期兜底）**
+
+```bash
+chown -R www:www /www/wwwroot/站点目录/data/logs
+find /www/wwwroot/站点目录/data/logs -type d -exec chmod 755 {} +
+find /www/wwwroot/站点目录/data/logs -type f -exec chmod 644 {} +
+```
+
+可加一条每日兜底任务（root 执行）：
+
+```bash
+5 3 * * * chown -R www:www /www/wwwroot/站点目录/data/logs
+```
+
+**3. 兜底做法（不推荐长期用）**
+
+```bash
+chmod 777 data/logs
+```
+
+## 插件如何接入日志
+
+### 1. 写日志：全自动，不用注册
+
+插件里直接调就行，目录、文件都是自动创建的：
+
+```php
+Logger::log('my_plugin', "[同步] 站点ID={$id}，结果=成功");
+Logger::logs('my_plugin', $batch);          // 批量，减少 IO
+if (Logger::isEnabled('my_plugin')) { ... } // 开销大的日志内容先判一下
+```
+
+- 频道名任意字符串，建议用**插件名**或 `插件名_动作`（如 `multiuser`、`appcenter`），不要用中文
+- 文件落在 `data/logs/YYYYMMDD/{频道}.log`
+- **未配置的频道默认开启**（`setting('log_'.$channel, '1')` 缺省为 1），所以不注册也能正常写
+
+> **归属原则（开发约定）**：谁产生日志，谁声明频道。
+> 核心频道写在 `core/Logger.php` 的 `Logger::coreChannels()`；插件频道写在插件 `include.php` 的 `log_channels` 过滤器里。
+> **不要在 `admin/settings.php` 或其他后台页面里写死任何频道名** —— 该页只做「核心频道 + 插件注册 + 自动识别」三者的组装。
+- 唯一的门槛：日志目录要对 PHP 运行用户可写（见上一节）
+
+### 2. 想让后台出现开关：注册 `log_channels` 钩子
+
+后台「基础设置 → 日志设置」的频道列表默认只有内置频道。插件要让自己频道出现在里面，在 `include.php` 注册：
+
+```php
+Plugin::addFilter('log_channels', function (array $groups): array {
+    $groups['我的插件'] = [
+        'my_plugin'      => '同步 / 回调记录',
+        'my_plugin_fail' => '失败与异常',
+    ];
+    return $groups;
+});
+```
+
+保存后对应 `log_my_plugin`、`log_my_plugin_fail` 两个配置，与其他频道一样受「日志总开关」管辖。
+
+### 3. 兜底：没写钩子也会被自动识别
+
+后台会扫描**最近 7 天**的日志目录，把实际出现过、但尚未登记的频道自动收进「插件 · 自动识别」分组（标注「（自动识别）」），同样可以在后台关掉。
+所以老插件（如 `multiuser`）即使没注册钩子，只要近期产生过日志，开关就会自己冒出来；`appcenter` 自 v1.9 起是核心频道，已在核心清单中。日志清理超过 7 天后该频道会从列表消失，设置值保留。
+
 ## 常见问题
 
-### Q: 自动收录没有日志怎么办？
+### Q: 当天的日志目录属主是 root，是不是代码写错了？
 
-1. 检查后台「基础设置 - 基础信息 - 日志设置」中总开关与 `autolink` 频道是否开启
+不是权限位写错 —— `Logger` 建目录用的就是 `0755`，属主是 root 只说明**创建目录的进程是 root 运行的**，
+最常见的原因是计划任务（宝塔/crontab）用 root 跑了 `plugins/wormhole/cron_check.php` 之类的 CLI 脚本，
+凌晨先建好了当天目录。后果是白天 `www` 用户写不进去、当天日志静默丢失。排查和处理见上一节。
+
+### Q: 自动收录没有日志怎么办？「基础设置 - 基础信息 - 日志设置」中总开关与 `autolink` 频道是否开启
 2. 检查 `data/logs/` 目录是否有写权限
 3. 从外站点击友链进入导航站，等待 2-3 秒后再查看日志
 4. 确认 auto-link 插件已启动，且主题 `footer.php` 调用了 `Plugin::hook('after_footer')`（检测 JS 由插件注入）

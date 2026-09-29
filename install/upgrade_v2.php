@@ -4,10 +4,12 @@
  *
  * 功能：
  * 1. 每次访问先显示确认页面，让用户选择检测项目
- * 2. 数据库检测：核心表/字段/索引 + 已启用插件的表/字段
- * 3. 本地文件检测：扫描冗余文件、临时文件、垃圾文件、废弃后台文件
- * 4. 逐行展示检测结果，通过打勾，有问题显示详情
- * 5. 最后显示汇总统计
+ * 2. 数据库检测：核心表/字段/索引 + 已启用插件的表/字段 + 清理已卸载/已删除插件与主题的残留配置项
+ * 3. HTML 转义修复：把历史版本写进库的 HTML 实体（&lt;ol&gt;）还原为原始标签，修复前台只显示源码
+ * 4. 核心目录清理：admin/ 与 core/ 按「预期文件清单」白名单比对，残留旧文件直接删除
+ * 5. 本地文件检测：扫描冗余文件、临时文件、垃圾文件、调试测试文件
+ * 6. 逐行展示检测结果，通过打勾，有问题显示详情
+ * 7. 最后显示汇总统计
  *
  * 使用方式：浏览器访问 /install/upgrade_v2.php
  * 安全：仅限已登录管理员执行
@@ -48,7 +50,8 @@ $expectedSchema = [
         'comment' => '站点主表',
         'fields' => [
             'id' => ['type' => 'INT', 'null' => 'NO', 'key' => 'PRI', 'extra' => 'auto_increment', 'comment' => '主键自增'],
-            'name' => ['type' => 'VARCHAR(100)', 'null' => 'NO', 'default' => "''", 'comment' => '站点名称'],
+            'name' => ['type' => 'VARCHAR(100)', 'null' => 'NO', 'default' => "''", 'comment' => '站点名称(主标题)'],
+            'subtitle' => ['type' => 'VARCHAR(200)', 'null' => 'NO', 'default' => "''", 'comment' => '副标题'],
             'url' => ['type' => 'VARCHAR(500)', 'null' => 'NO', 'default' => "''", 'comment' => '站点网址'],
             'category_id' => ['type' => 'INT', 'null' => 'NO', 'default' => '0', 'comment' => '所属分类ID'],
             'description' => ['type' => 'TEXT', 'null' => 'YES', 'default' => 'NULL', 'comment' => '站点描述'],
@@ -65,16 +68,10 @@ $expectedSchema = [
             'clicks_out' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '点出统计(排行榜用)'],
             'status' => ['type' => "ENUM('published','pending','rejected','offline')", 'null' => 'YES', 'default' => "'pending'", 'comment' => '状态'],
             'submit_ip' => ['type' => 'VARCHAR(50)', 'null' => 'YES', 'default' => "''", 'comment' => '提交者IP'],
-            'wormhole_status' => ['type' => "ENUM('none','manual','auto','pending','broken')", 'null' => 'YES', 'default' => "'none'", 'comment' => '虫洞联盟状态'],
-            'wormhole_joined_at' => ['type' => 'TIMESTAMP', 'null' => 'YES', 'default' => 'NULL', 'comment' => '加入联盟时间'],
-            'wormhole_last_check' => ['type' => 'TIMESTAMP', 'null' => 'YES', 'default' => 'NULL', 'comment' => '上次检测时间'],
-            'wormhole_check_fail' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '连续检测失败次数'],
-            'wormhole_source_domain' => ['type' => 'VARCHAR(200)', 'null' => 'YES', 'default' => "''", 'comment' => '检测来源域名'],
-            'wormhole_quality_score' => ['type' => 'DECIMAL(5,2)', 'null' => 'YES', 'default' => '0.00', 'comment' => '虫洞质量评分(0-100)'],
-            'wormhole_click_in' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '虫洞点入次数(回流)'],
-            'wormhole_click_out' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '虫洞点出次数(送出)'],
-            'wormhole_last_content_update' => ['type' => 'TIMESTAMP', 'null' => 'YES', 'default' => 'NULL', 'comment' => '站点内容上次更新时间'],
-            'wormhole_quality_updated_at' => ['type' => 'TIMESTAMP', 'null' => 'YES', 'default' => 'NULL', 'comment' => '质量评分上次更新时间'],
+            'submit_email' => ['type' => 'VARCHAR(100)', 'null' => 'NO', 'default' => "''", 'comment' => '提交者邮箱(审核结果通知用)'],
+            // 注：虫洞联盟的 wormhole_* 字段 2026-09-20 起随插件走，由 plugins/wormhole/schema.php
+            // 声明、插件启用时自动添加，核心不再维护（这里删掉不会丢数据：本脚本的列清理是
+            // 白名单模式，只删 $abandonedFields 里明确声明的字段）。
             'created_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'comment' => '创建时间'],
             'updated_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'extra' => 'on update CURRENT_TIMESTAMP', 'comment' => '更新时间'],
         ],
@@ -84,12 +81,12 @@ $expectedSchema = [
             ['name' => 'idx_featured', 'columns' => ['is_featured']],
             ['name' => 'idx_views', 'columns' => ['views']],
             ['name' => 'idx_created', 'columns' => ['created_at']],
-            ['name' => 'idx_wormhole_status', 'columns' => ['wormhole_status']],
-            ['name' => 'idx_wormhole_quality', 'columns' => ['wormhole_quality_score']],
+            // 注：idx_wormhole_status / idx_wormhole_quality 两个索引已随字段移交 wormhole 插件，
+            // 由插件启用时自行补建（见 plugins/wormhole/include.php）。
         ],
     ],
 
-    // 12. api_keys API密钥表
+    // 11. api_keys API密钥表
     'api_keys' => [
         'comment' => 'API开放接口密钥表',
         'fields' => [
@@ -114,7 +111,7 @@ $expectedSchema = [
         ],
     ],
 
-    // 13. api_rate_limit API调用限流表
+    // 12. api_rate_limit API调用限流表
     'api_rate_limit' => [
         'comment' => 'API调用限流记录表',
         'fields' => [
@@ -258,25 +255,7 @@ $expectedSchema = [
         ],
     ],
 
-    // 10. spider_visits 蜘蛛来访记录表（spider插件）
-    'spider_visits' => [
-        'comment' => '蜘蛛来访记录表',
-        'fields' => [
-            'id' => ['type' => 'INT', 'null' => 'NO', 'key' => 'PRI', 'extra' => 'auto_increment', 'comment' => '主键自增'],
-            'spider_type' => ['type' => 'VARCHAR(30)', 'null' => 'NO', 'comment' => '蜘蛛类型(baidu/google/bing/sogou/360/yandex/bytespider)'],
-            'url' => ['type' => 'VARCHAR(500)', 'null' => 'NO', 'comment' => '访问URL路径'],
-            'ip' => ['type' => 'VARCHAR(45)', 'null' => 'YES', 'default' => "''", 'comment' => 'IP地址'],
-            'user_agent' => ['type' => 'VARCHAR(500)', 'null' => 'YES', 'default' => "''", 'comment' => 'User-Agent'],
-            'visited_at' => ['type' => 'DATETIME', 'null' => 'NO', 'comment' => '访问时间'],
-        ],
-        'indexes' => [
-            ['name' => 'idx_spider_type', 'columns' => ['spider_type']],
-            ['name' => 'idx_visited_at', 'columns' => ['visited_at']],
-            ['name' => 'idx_type_date', 'columns' => ['spider_type', 'visited_at']],
-        ],
-    ],
-
-    // 11. friendlinks 友情链接表（friendlink插件）
+    // 10. friendlinks 友情链接表（核心自带功能：后台「友情链接」管理，前台由 friendlink 模块展示）
     'friendlinks' => [
         'comment' => '友情链接表',
         'fields' => [
@@ -294,15 +273,86 @@ $expectedSchema = [
             ['name' => 'idx_sort', 'columns' => ['sort_order']],
         ],
     ],
+
+    // 11. blacklist 黑名单表（核心安全能力：wormhole / auto-link 等插件直接调用）
+    'blacklist' => [
+        'comment' => '黑名单表',
+        'fields' => [
+            'id' => ['type' => 'INT', 'null' => 'NO', 'key' => 'PRI', 'extra' => 'auto_increment', 'comment' => '主键自增'],
+            'type' => ['type' => "ENUM('ip','domain')", 'null' => 'NO', 'comment' => '屏蔽类型'],
+            'value' => ['type' => 'VARCHAR(200)', 'null' => 'NO', 'comment' => '屏蔽值（IP或域名）'],
+            'remark' => ['type' => 'VARCHAR(200)', 'null' => 'YES', 'default' => "''", 'comment' => '备注说明'],
+            'created_by' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '创建者管理员ID'],
+            'created_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'comment' => '创建时间'],
+            'status' => ['type' => 'TINYINT', 'null' => 'YES', 'default' => '1', 'comment' => '状态(1=启用,0=禁用)'],
+        ],
+        'indexes' => [
+            ['name' => 'uk_type_value', 'columns' => ['type', 'value'], 'unique' => true],
+            ['name' => 'idx_type', 'columns' => ['type']],
+            ['name' => 'idx_status', 'columns' => ['status']],
+        ],
+    ],
+
+    // 12. modules 模块表（核心模块系统：站长创建后由主题按 ident 调用显示）
+    'modules' => [
+        'comment' => '模块表',
+        'fields' => [
+            'id' => ['type' => 'INT', 'null' => 'NO', 'key' => 'PRI', 'extra' => 'auto_increment', 'comment' => '主键自增'],
+            'ident' => ['type' => 'VARCHAR(50)', 'null' => 'NO', 'default' => "''", 'comment' => '模块标识（主题调用用，唯一）'],
+            'name' => ['type' => 'VARCHAR(100)', 'null' => 'NO', 'default' => "''", 'comment' => '模块标题'],
+            'type' => ['type' => 'VARCHAR(30)', 'null' => 'NO', 'default' => "'html'", 'comment' => '模块类型'],
+            'config' => ['type' => 'TEXT', 'null' => 'YES', 'default' => 'NULL', 'comment' => '模块配置（JSON）'],
+            'sort_order' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '排序（越小越靠前）'],
+            'status' => ['type' => 'TINYINT', 'null' => 'YES', 'default' => '1', 'comment' => '状态(1=启用,0=禁用)'],
+            'source' => ['type' => 'VARCHAR(50)', 'null' => 'NO', 'default' => "''", 'comment' => '来源（主题名，空=站长手动创建）'],
+            'created_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'comment' => '创建时间'],
+            'updated_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'extra' => 'on update CURRENT_TIMESTAMP', 'comment' => '更新时间'],
+        ],
+        'indexes' => [
+            ['name' => 'uk_ident', 'columns' => ['ident'], 'unique' => true],
+            ['name' => 'idx_status', 'columns' => ['status']],
+        ],
+    ],
 ];
 
 // 废弃的表（检测到会删除）
 $abandonedTables = ['admin_logs'];
 
+// 「名字里带字面量 {prefix}」的错表 —— 必须删掉。
+// 成因：插件代码里直接 Database::execute("CREATE TABLE ... `{prefix}xxx`") 时占位符不会被替换
+// （只有 Plugin::ensureSchema / 本升级脚本的 schema 分发才会 str_replace），
+// 于是建出一张名字真的叫 `{prefix}xxx` 的表，而真实表仍然不存在 → 插件静默退化。
+// 2026-09-19 由站长在库里发现：{prefix}vip_tier、{prefix}level_title。
+// 这里按「名字前缀是字面量 {prefix}」把它们清掉（正常表名不可能以 { 开头）。
+$literalPrefixTables = ['{prefix}vip_tier', '{prefix}level_title'];
+
+// 插件自建表命名统一：旧名 → 新名（新名 = 前缀 + 插件key + 表名）
+// 2026-09-20 起规范为「前缀_插件key[_表名]」，避免不同插件的自建表撞名（如两个插件都想叫 users）。
+// multiuser 是唯一有历史包袱的插件：它早期用了通用名，这里一次性改名。
+// ⚠️ 只登记「确实存在于线上老库」的旧名；改完代码后旧名应在全项目 grep 为 0 命中。
+$pluginTableRenames = [
+    'users'       => 'multiuser_users',
+    'user_meta'   => 'multiuser_user_meta',
+    'points_log'  => 'multiuser_points_log',
+    'coin_log'    => 'multiuser_coin_log',
+    'checkin'     => 'multiuser_checkin',
+    'follow'      => 'multiuser_follow',
+    'friend'      => 'multiuser_friend',
+    'favorite'    => 'multiuser_favorite',
+    'site_claim'  => 'multiuser_site_claim',
+    'verify_code' => 'multiuser_verify_code',
+    'pay_order'   => 'multiuser_pay_order',
+    'vip_tier'    => 'multiuser_vip_tier',
+    'level_title' => 'multiuser_level_title',
+];
+
 // 废弃的字段（只删除这些已知废弃字段，不删除任何其他字段）
 // 修复前版本会删除"不在 expectedSchema 中"的所有字段，这会导致用户自定义插件字段被误删
 // 现在改为白名单模式：只有明确声明为废弃的字段才会被删除
-$abandonedFields = [];
+// modules.position：模块系统已改为「标识调用制」，位置由主题决定，该字段不再使用
+$abandonedFields = [
+    'modules' => ['position'],
+];
 
 // 期望的根目录文件
 $expectedRootFiles = ['config.php', 'index.php', 'go.php', 'ikun_nav.php', 'install.lock', '.gitignore', 'README.md'];
@@ -316,10 +366,47 @@ $junkExtensions = ['bak', 'tmp', 'swp', 'old', 'orig', 'log'];
 // 垃圾系统文件名
 $junkFileNames = ['.DS_Store', 'Thumbs.db', 'desktop.ini', 'ehthumbs.db'];
 
-// 废弃后台文件（功能已被插件接管，建议删除）
+// ========== 核心目录（admin/ 与 core/）旧文件清理 ==========
+// 这两个目录是程序自身代码目录，不含站长数据（数据在 data/、插件在 plugins/、主题在 templates/）。
+// 程序迭代会不断删改这里的文件，老站升级后残留的旧文件既可能报错，也可能绕过新的权限校验，
+// 所以升级时按「预期文件清单」白名单比对，清单之外的**直接删除**（不再只给建议）。
+//
+// ⚠️ 维护约定：以后在 admin/ 或 core/ 下新增、改名、删除文件时，必须同步更新下面这份清单。
+$expectedCoreDirFiles = [
+    'admin' => [
+        'api_keys.php', 'bootstrap.php', 'captcha.php', 'categories.php', 'featured.php',
+        'feedback.php',
+        'friendlinks.php', 'index.php', 'login.php', 'logout.php', 'modules.php',
+        'plugin.php', 'plugins.php', 'review.php', 'settings.php', 'sites.php',
+        'stats.php', 'theme.php', 'themes.php', 'update.php', 'update_api.php',
+        'appcenter.php', 'appcenter_api.php',
+    ],
+    'core' => [
+        'ApiKeyModel.php', 'ApiRoutes.php', 'AuthModel.php', 'BlacklistModel.php',
+        'CategoryModel.php', 'Database.php', 'FeatureModel.php', 'FriendlinkModel.php',
+        'Logger.php', 'ModuleModel.php', 'OpenApi.php', 'Plugin.php', 'Rewrite.php',
+        'Route.php', 'Security.php', 'SettingsModel.php', 'SiteModel.php',
+        'SitemapModel.php', 'Template.php', 'Theme.php', 'Updater.php',
+        'AppCenter.php',
+        'bootstrap.php', 'helpers.php',
+    ],
+];
+
+// 已知废弃的后台文件（会被上面的白名单一并删掉，这里只是留一句「为什么删」的说明）
 $deprecatedAdminFiles = [
     'admin/wormhole.php' => '虫洞联盟管理已迁移到 plugins/wormhole/admin.php',
-    'admin/blacklist.php' => '黑名单管理已合并到虫洞联盟插件',
+    'admin/blacklist.php' => '黑名单管理已并入「基础设置 → 黑名单」标签页（核心安全能力）',
+    'admin/rewrite.php' => '伪静态设置已并入「基础设置 → 伪静态设置」标签页',
+    'admin/sitemap.php' => '网站地图已并入「基础设置 → 网站地图」标签页',
+];
+
+// 废弃的内置插件目录（功能已并入核心程序自带功能，检测到直接删除整个目录）
+$obsoletePlugins = [
+    'rewrite' => '伪静态设置已并入核心自带功能（后台 → 基础设置 → 伪静态设置）',
+    'sitemap' => '网站地图已并入核心自带功能（后台 → 基础设置 → 网站地图）',
+    'friendlink' => '友情链接已并入核心自带功能（后台 → 友情链接，前台由 friendlink 模块展示）',
+    'appcenter' => '应用中心已并入核心自带功能（后台 → 应用中心，实现在 core/AppCenter.php + admin/appcenter.php）',
+    'submit' => '提交收录已并入核心自带功能（后台 → 基础设置 → 收录设置；配置键由 plugin_submit_* 迁为 enable_submit / submit_* 等核心键）',
 ];
 
 // ========== 辅助函数：生成建表 SQL ==========
@@ -512,6 +599,847 @@ function checkAbandonedTables(array $abandonedTables, string $prefix): array {
                 'detail' => $e->getMessage(),
             ];
         }
+    }
+
+    return $items;
+}
+
+// ========== 检测函数：名字里带字面量 {prefix} 的错表清理 ==========
+/**
+ * 插件代码直接 Database::execute("CREATE TABLE `{prefix}xxx`") 时占位符不会被替换，
+ * 会建出一张名字真的以「{prefix}」开头的表（真实表仍然不存在，插件静默退化）。
+ * 这些表一定是误建的：正常表名不会以 { 开头。
+ */
+function checkLiteralPrefixTables(array $tables): array {
+    $items = [];
+    foreach ($tables as $table) {
+        try {
+            $exists = (bool) Database::queryOne(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+                [$table]
+            );
+            if ($exists) {
+                Database::execute("DROP TABLE IF EXISTS `{$table}`");
+                Logger::log('upgrade_tool', "清理误建表（名字含字面量 {prefix}）：{$table}");
+                $items[] = [
+                    'category' => '误建表清理',
+                    'name' => $table,
+                    'status' => 'fixed',
+                    'detail' => '已删除（建表时 {prefix} 占位符未被替换产生的错表，真实表不受影响）',
+                ];
+            } else {
+                $items[] = [
+                    'category' => '误建表清理',
+                    'name' => $table,
+                    'status' => 'ok',
+                    'detail' => '不存在，无需清理',
+                ];
+            }
+        } catch (Throwable $e) {
+            $items[] = [
+                'category' => '误建表清理',
+                'name' => $table,
+                'status' => 'error',
+                'detail' => $e->getMessage(),
+            ];
+        }
+    }
+    return $items;
+}
+
+// ========== 检测函数：插件自建表命名统一（前缀_插件key[_表名]） ==========
+/**
+ * 把插件早期「通用名」的自建表改名为带插件 key 的名字，避免插件之间撞名。
+ *
+ * 铁律（宁可停下报错，也绝不冒险删数据）：
+ *   1. 守卫：只有「旧表存在 && 新表不存在」才动手；新表已存在 → 中止本表、写错误日志、绝不自动 DROP 旧表。
+ *   2. 迁移：RENAME TABLE（原子操作，数据 / 索引 / 自增全部保留，秒级完成）。
+ *   3. 核对：RENAME 前记旧表行数与自增当前值，RENAME 后逐项比对；**不一致就报错转人工，绝不删旧表**。
+ *   4. 幂等：已迁移过的（旧表已不在）自动跳过，可反复跑不报错。
+ *   5. 前置：先确认插件代码已是新版，否则**整段跳过** —— 见下面「代码版本守卫」。
+ *
+ * @param string $prefix 站点表前缀
+ * @param array  $renames [旧名(不含前缀) => 新名(不含前缀)]
+ */
+function migratePluginTables(string $prefix, array $renames): array {
+    $items = [];
+
+    // —— 代码版本守卫 ——
+    // 风险：本脚本和插件代码是分别上传的文件。若站长只更新了 upgrade_v2.php、插件仍是旧版，
+    // 那么插件代码还在按旧名读表 —— 这时把表改名等于把站搞挂（旧名没了，代码找不到表）。
+    // 所以先确认插件的 plugin.json 里已经写了新表名；没有就整段跳过，只提示先更新插件。
+    // 判据：插件声明的表名里有没有「插件key_」开头的（有 = 已换成新式命名的新版代码）。
+    // 旧版 multiuser 声明的是 users / user_meta … 这类通用名，一律不带 multiuser_ 前缀。
+    $pluginKey = explode('_', (string)reset($renames))[0] ?? '';
+    $jsonFile  = dirname(__DIR__) . '/plugins/' . $pluginKey . '/plugin.json';
+    $declared  = [];
+    if (is_file($jsonFile)) {
+        $info = json_decode((string)file_get_contents($jsonFile), true);
+        $declared = is_array($info['tables'] ?? null) ? $info['tables'] : [];
+    }
+    $codeUpdated = false;
+    foreach ($declared as $t) {
+        if (strpos((string)$t, $pluginKey . '_') === 0) {
+            $codeUpdated = true;
+            break;
+        }
+    }
+    if (!$codeUpdated) {
+        $items[] = [
+            'category' => '插件表命名统一',
+            'name'     => '代码版本守卫',
+            'status'   => 'warning',
+            'detail'   => "插件 {$pluginKey} 的代码还没更新到新版（plugin.json 里没有新表名），已跳过整段迁移。"
+                        . '请先把 plugins/' . $pluginKey . ' 整个目录更新到新版，再回来跑一次升级。'
+                        . '（否则把表改了名、代码却还按旧名读，前台会直接报错）',
+        ];
+        return $items;
+    }
+
+    $tableExists = function (string $full): bool {
+        return (bool) Database::queryOne(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+            [$full]
+        );
+    };
+    /** 自增当前值；表无自增列时返回 null */
+    $autoInc = function (string $full): ?int {
+        $row = Database::queryOne(
+            "SELECT AUTO_INCREMENT AS ai FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+            [$full]
+        );
+        return ($row && $row['ai'] !== null) ? (int)$row['ai'] : null;
+    };
+
+    foreach ($renames as $old => $new) {
+        $oldFull = $prefix . $old;
+        $newFull = $prefix . $new;
+        try {
+            if (!$tableExists($oldFull)) {
+                // 旧表不在：全新安装，或本次/往次已迁移过 —— 都属于正常
+                $items[] = [
+                    'category' => '插件表命名统一',
+                    'name'     => $oldFull,
+                    'status'   => 'ok',
+                    'detail'   => '旧表不存在（全新安装或已迁移过），跳过',
+                ];
+                continue;
+            }
+
+            if ($tableExists($newFull)) {
+                // 新旧同时在：说明上次执行到一半，或有人在改名后手工建了旧表。
+                // 这种情况无法判断哪边是权威数据 —— 停手报警，交人工。
+                Logger::log('upgrade_error', "插件表命名统一中止：{$oldFull} 与 {$newFull} 同时存在，请人工核对后再处理（脚本绝不自动删表）");
+                $items[] = [
+                    'category' => '插件表命名统一',
+                    'name'     => $oldFull,
+                    'status'   => 'error',
+                    'detail'   => "新旧表同时存在（{$oldFull} / {$newFull}），已中止本表迁移，请人工核对（不会自动删任何表）",
+                ];
+                continue;
+            }
+
+            // —— 迁移前基线 ——
+            $oldCount = (int) Database::scalar("SELECT COUNT(*) FROM `{$oldFull}`");
+            $oldAi    = $autoInc($oldFull);
+
+            Database::execute("RENAME TABLE `{$oldFull}` TO `{$newFull}`");
+
+            // —— 迁移后严格核对（RENAME 是原子的，理论上必然一致；不一致说明环境异常，立即转人工）——
+            $newCount = (int) Database::scalar("SELECT COUNT(*) FROM `{$newFull}`");
+            $newAi    = $autoInc($newFull);
+
+            if ($newCount !== $oldCount) {
+                Logger::log('upgrade_error', "插件表命名统一核对失败：{$oldFull} → {$newFull} 行数 {$oldCount} ≠ {$newCount}，请从备份恢复");
+                $items[] = [
+                    'category' => '插件表命名统一',
+                    'name'     => $oldFull,
+                    'status'   => 'error',
+                    'detail'   => "已改名为 {$newFull}，但行数核对失败（旧 {$oldCount} / 新 {$newCount}），请立即从备份核对",
+                ];
+                continue;
+            }
+            if ($oldAi !== null && $newAi !== null && $oldAi !== $newAi) {
+                Logger::log('upgrade_error', "插件表命名统一核对失败：{$oldFull} → {$newFull} 自增值 {$oldAi} ≠ {$newAi}");
+                $items[] = [
+                    'category' => '插件表命名统一',
+                    'name'     => $oldFull,
+                    'status'   => 'error',
+                    'detail'   => "已改名为 {$newFull}，但自增当前值核对失败（旧 {$oldAi} / 新 {$newAi}），请立即从备份核对",
+                ];
+                continue;
+            }
+
+            Logger::log('upgrade_tool', "插件表命名统一：{$oldFull} → {$newFull}（{$newCount} 行，核对一致）");
+            $items[] = [
+                'category' => '插件表命名统一',
+                'name'     => $oldFull,
+                'status'   => 'fixed',
+                'detail'   => "已改名为 {$newFull}（{$newCount} 行，行数与自增核对一致）",
+            ];
+        } catch (Throwable $e) {
+            Logger::log('upgrade_error', "插件表命名统一异常：{$oldFull} → {$newFull}，" . $e->getMessage());
+            $items[] = [
+                'category' => '插件表命名统一',
+                'name'     => $oldFull,
+                'status'   => 'error',
+                'detail'   => '迁移异常：' . $e->getMessage(),
+            ];
+        }
+    }
+
+    // 总体校验：旧名在库里应 0 残留
+    $leftover = [];
+    foreach (array_keys($renames) as $old) {
+        if ($tableExists($prefix . $old)) {
+            $leftover[] = $prefix . $old;
+        }
+    }
+    $items[] = [
+        'category' => '插件表命名统一',
+        'name'     => '旧名残留总检',
+        'status'   => $leftover ? 'error' : 'ok',
+        'detail'   => $leftover
+            ? '仍有旧名表残留：' . implode('、', $leftover) . '（请人工处理，脚本不会自动删除）'
+            : '13 张旧名表在库中 0 残留',
+    ];
+
+    return $items;
+}
+
+// ========== 检测函数：表备注同步（表注释只在建表时写入，老站要自动补齐） ==========
+/**
+ * 表的 COMMENT 只在 CREATE TABLE 时写进库；表已经存在时 CREATE IF NOT EXISTS 直接跳过，
+ * 所以历史站点里早期建的几张表一直没有备注 —— 用 Navicat 之类的工具打开会看到「备注」列一片空白。
+ * 这里比对库里实际的 TABLE_COMMENT 与期望值，不一致就 ALTER TABLE ... COMMENT 补上。
+ *
+ * @param string $prefix 站点表前缀
+ * @param array  $expect [表名(不含前缀) => 期望备注]
+ */
+function syncTableComments(string $prefix, array $expect): array {
+    $items = [];
+    foreach ($expect as $table => $want) {
+        $want = trim((string)$want);
+        if ($want === '') {
+            continue;
+        }
+        $full = $prefix . $table;
+        try {
+            $row = Database::queryOne(
+                "SELECT TABLE_COMMENT AS c FROM information_schema.TABLES WHERE table_schema = DATABASE() AND table_name = ?",
+                [$full]
+            );
+            if (!$row) {
+                continue; // 表还没建：建表语句里本来就带 COMMENT，不用管
+            }
+            $have = (string)$row['c'];
+            if ($have === $want) {
+                continue;
+            }
+            Database::execute("ALTER TABLE `{$full}` COMMENT = '" . addslashes($want) . "'");
+            $items[] = [
+                'category' => '表备注同步',
+                'name'     => $full,
+                'status'   => 'fixed',
+                'detail'   => $have === '' ? "已补上表备注：{$want}" : "备注已更新：{$have} → {$want}",
+            ];
+        } catch (Throwable $e) {
+            $items[] = [
+                'category' => '表备注同步',
+                'name'     => $full,
+                'status'   => 'error',
+                'detail'   => '同步失败：' . $e->getMessage(),
+            ];
+        }
+    }
+    return $items;
+}
+
+/**
+ * 汇总「期望的表备注」：
+ *   - 核心表：取 $expectedSchema 里每个表的 comment 段
+ *   - 插件自建表：从各启用插件 schema.php 的 CREATE SQL 里取表级 COMMENT='...'
+ *     （字段级写法是 COMMENT '...' 不带等号，所以用 COMMENT= 能精确定位到表级那一个）
+ */
+function collectExpectedTableComments(array $expectedSchema): array {
+    $out = [];
+    foreach ($expectedSchema as $t => $def) {
+        $c = trim((string)($def['comment'] ?? ''));
+        if ($c !== '') {
+            $out[$t] = $c;
+        }
+    }
+    foreach (Plugin::getEnabledPlugins() as $name => $info) {
+        try {
+            $schema = Plugin::loadSchema($name);
+        } catch (Throwable $e) {
+            continue;
+        }
+        foreach (($schema['tables'] ?? []) as $tbl => $sql) {
+            if (isset($out[$tbl])) {
+                continue; // 核心表已定义，插件不覆盖
+            }
+            if (preg_match("/COMMENT\s*=\s*'((?:[^']|'')*)'/", (string)$sql, $m)) {
+                $out[$tbl] = str_replace("''", "'", $m[1]);
+            }
+        }
+    }
+    return $out;
+}
+
+// ========== 检测函数：应用中心配置迁移（plugin_appcenter_* → appcenter_*） ==========
+/**
+ * 应用中心自 v1.9 起并入核心自带功能，配置键从 `plugin_appcenter_*` 改为 `appcenter_*`。
+ * 必须**在「多余配置清理」之前**执行：那份清理会把 plugins/appcenter 目录已不存在的
+ * `plugin_appcenter_*` 当成孤儿配置直接删掉，先迁移才不会丢站长配好的服务器地址。
+ */
+function checkAppcenterConfigMigration(): array {
+    $cat = '应用中心配置迁移';
+    $keys = ['preset', 'custom_url', 'server_url', 'auto_enable', 'tls_loose', 'download_hosts'];
+    try {
+        $settings = new SettingsModel();
+        $moved = [];
+        $already = 0;
+        foreach ($keys as $k) {
+            $newKey = 'appcenter_' . $k;
+            $oldKey = 'plugin_appcenter_' . $k;
+            if ($settings->get($newKey, null) !== null) {
+                $already++;
+                continue;   // 新键已有值（已迁移过，或站长在新版里改过）→ 不覆盖
+            }
+            $old = $settings->get($oldKey, null);
+            if ($old === null) {
+                continue;
+            }
+            $settings->set($newKey, (string)$old);
+            $moved[] = $k;
+        }
+        if (empty($moved)) {
+            return [[
+                'category' => $cat,
+                'name'     => 'appcenter_*',
+                'status'   => 'ok',
+                'detail'   => $already > 0 ? "配置已是新键（{$already} 项）" : '无旧配置需要迁移',
+            ]];
+        }
+        return [[
+            'category' => $cat,
+            'name'     => 'appcenter_*',
+            'status'   => 'fixed',
+            'detail'   => '已从 plugin_appcenter_* 迁移配置：' . implode(', ', $moved)
+                        . '（旧键随后由「多余配置清理」删除）',
+        ]];
+    } catch (Throwable $e) {
+        return [[
+            'category' => $cat,
+            'name'     => 'appcenter_*',
+            'status'   => 'error',
+            'detail'   => '迁移失败：' . $e->getMessage() . '（可手工把 plugin_appcenter_server_url 等改名为 appcenter_*）',
+        ]];
+    }
+}
+
+// ========== 检测函数：收录配置迁移（plugin_submit_* → 核心键） ==========
+/**
+ * 「提交收录」2026-09-20 由 plugins/submit 插件升级为**核心自带功能**
+ * （前台入口/提交页/API 端点改由核心提供，后台管理搬到「基础设置 → 收录设置」）。
+ * 插件目录下架后，它的 9 条 plugin_submit_* 会被 checkOrphanSettings() 当孤儿配置删掉，
+ * 所以这一步必须**跑在「多余配置清理」之前**（与 checkAppcenterConfigMigration 同理）。
+ *
+ * 键名变化（旧插件键 → 核心键）：
+ *   plugin_submit_enable_submit     → enable_submit            （后台收录设置）
+ *   plugin_submit_need_review       → need_review
+ *   plugin_submit_show_weight       → show_weight
+ *   plugin_submit_default_category  → submit_default_category
+ *   plugin_submit_require_category  → submit_require_category
+ *   plugin_submit_category_ids      → submit_category_ids
+ *   plugin_submit_rate_limit        → submit_rate_limit
+ *   plugin_submit_tdk_rate_limit    → submit_tdk_rate_limit
+ *   plugin_submit_rules             → submit_rules
+ * 另外顺带把更早期的两个无前缀遗留键 rate_limit_submit / rate_limit_tdk 一并归位。
+ *
+ * 判定用**直接查库**而不是 SettingsModel::get()：核心键在 SettingsModel::$defaults 里
+ * 有默认值，用 get() 判断「新键是否已有值」永远为真，会把插件值挡在外面。
+ * 插件键存在则以插件值为准（插件启用期间它才是真正的生效来源），迁移后删除旧键。
+ *
+ * @return array 检测结果项列表
+ */
+function checkSubmitConfigMigration(): array {
+    $cat = '收录配置迁移';
+    try {
+        $settingsTbl = Database::table('settings');
+
+        // 旧键 => 核心键
+        $map = [
+            'plugin_submit_enable_submit'    => 'enable_submit',
+            'plugin_submit_need_review'      => 'need_review',
+            'plugin_submit_show_weight'      => 'show_weight',
+            'plugin_submit_default_category' => 'submit_default_category',
+            'plugin_submit_require_category' => 'submit_require_category',
+            'plugin_submit_category_ids'     => 'submit_category_ids',
+            'plugin_submit_rate_limit'       => 'submit_rate_limit',
+            'plugin_submit_tdk_rate_limit'   => 'submit_tdk_rate_limit',
+            'plugin_submit_rules'            => 'submit_rules',
+            // 更早期的无前缀遗留键（核心自身从未写入过，仅作兜底）
+            'rate_limit_submit'              => 'submit_rate_limit',
+            'rate_limit_tdk'                 => 'submit_tdk_rate_limit',
+        ];
+
+        $moved  = [];
+        $kept   = 0;
+        foreach ($map as $oldKey => $newKey) {
+            $oldRow = Database::queryOne("SELECT setting_value FROM {$settingsTbl} WHERE setting_key = ?", [$oldKey]);
+            if (!$oldRow) {
+                continue; // 旧键不存在（站点从没启用过该插件）
+            }
+            $oldValue = (string)($oldRow['setting_value'] ?? '');
+
+            $newRow = Database::queryOne("SELECT setting_value FROM {$settingsTbl} WHERE setting_key = ?", [$newKey]);
+            if ($newRow && (string)($newRow['setting_value'] ?? '') === $oldValue) {
+                // 两边一致：直接删旧键即可
+                $kept++;
+            } else {
+                // 插件值是插件启用期间的生效值，优先写回核心键
+                Database::execute(
+                    "INSERT INTO {$settingsTbl} (setting_key, setting_value) VALUES (?, ?)
+                     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                    [$newKey, $oldValue]
+                );
+                $moved[] = "{$oldKey} → {$newKey}";
+            }
+            Database::execute("DELETE FROM {$settingsTbl} WHERE setting_key = ?", [$oldKey]);
+        }
+
+        if (class_exists('SettingsModel')) {
+            SettingsModel::clearCache();
+        }
+
+        if (empty($moved)) {
+            return [[
+                'category' => $cat,
+                'name'     => 'submit_*',
+                'status'   => 'ok',
+                'detail'   => $kept > 0
+                    ? "收录配置已是核心键（{$kept} 项与旧插件键一致，旧键已清除）"
+                    : '未发现 submit 插件遗留配置，无需迁移',
+            ]];
+        }
+
+        if (class_exists('Logger')) {
+            Logger::log('upgrade_tool', '收录配置迁移：' . implode('；', $moved));
+        }
+        return [[
+            'category' => $cat,
+            'name'     => 'submit_*',
+            'status'   => 'fixed',
+            'detail'   => '已从 submit 插件迁移 ' . count($moved) . ' 项收录配置到核心键：' . implode('；', $moved)
+                        . '（5118 API Key 位置不变，现归属「收录设置」）',
+        ]];
+    } catch (Throwable $e) {
+        return [[
+            'category' => $cat,
+            'name'     => 'submit_*',
+            'status'   => 'error',
+            'detail'   => '迁移失败：' . $e->getMessage()
+                        . '（可手工把 plugin_submit_rules 改名为 submit_rules、plugin_submit_enable_submit 改名为 enable_submit）',
+        ]];
+    }
+}
+
+// ========== 检测函数：日志目录属主/权限 ==========
+/**
+ * data/logs/YYYYMMDD 的属主必须是 web 用户（如 www）。
+ * 计划任务（crontab / 宝塔计划任务）常以 root 运行，先建出 root:root 0755 的当天目录后，
+ * 白天 PHP-FPM（www）就写不进去 —— 当天日志**静默丢失**，而且不看权限根本发现不了。
+ *
+ * 处理策略：能改就改（以 root 跑升级脚本时 chown 生效），改不了就给出一条可直接复制的命令。
+ * 另外 core/Logger.php 也有自愈逻辑：任何进程（含 root 计划任务）写日志时都会把属主对齐给 web 用户；
+ * plugins/wormhole/cron_check.php 在 CLI 下还会调用 Logger::repairLogPermissions() 顺手修复历史目录。
+ */
+function checkLogPermissions(): array {
+    $base = dirname(__DIR__) . '/data/logs';
+    $cat  = '日志权限';
+    if (!is_dir($base)) {
+        return [[
+            'category' => $cat,
+            'name'     => 'data/logs',
+            'status'   => 'ok',
+            'detail'   => '还没有日志目录（尚未产生日志），无需处理',
+        ]];
+    }
+    // 基准属主 = data 目录的属主（正常就是 web 用户）
+    $dataDir = dirname($base);
+    $refPath = is_dir($dataDir) ? $dataDir : $base;
+    $uid = @fileowner($refPath);
+    $gid = @filegroup($refPath);
+    $refName = _logOwnerName($refPath);
+    // data/ 或 data/logs 若是 root 建的，$refName 会算成 root —— 那给出的修复命令就变成
+    // "chown -R root:root"，反而更糟。这时改用 Logger 的推断结果（它会按常见 web 用户名兜底）。
+    if ($uid !== false && (int)$uid <= 0
+        && class_exists('Logger') && method_exists('Logger', 'logPermissionReport')) {
+        $rep = Logger::logPermissionReport();
+        if (!empty($rep['target_user'])) {
+            $refName = $rep['target_user'];
+            $uid     = (int)$rep['target_uid'];
+        }
+    }
+    if ($uid === false) {
+        return [[
+            'category' => $cat,
+            'name'     => 'data/logs',
+            'status'   => 'warning',
+            'detail'   => '无法读取 data 目录属主，请手工确认 data/logs 可被 PHP 运行用户写入',
+        ]];
+    }
+
+    $dirs = (array)glob($base . '/*', GLOB_ONLYDIR);
+    $bad = [];
+    $fixedCount = 0;
+    foreach ($dirs as $dir) {
+        $changed = false;
+        $g = ($gid === false ? 0 : (int)$gid);
+        if (@fileowner($dir) !== $uid) {
+            if (@chown($dir, $uid)) $changed = true;
+            if ($g > 0 && @chgrp($dir, $g)) $changed = true;
+        }
+        @chmod($dir, 0755);
+        $fOwner = @fileowner($dir);
+        if ($fOwner !== $uid) {
+            $bad[] = basename($dir) . '（属主 ' . _logOwnerName($dir) . '）';
+        } elseif ($changed) {
+            $fixedCount++;
+        }
+        // 目录里的日志文件也要能被 web 用户追加
+        foreach ((array)glob($dir . '/*') as $f) {
+            if (@fileowner($f) !== $uid) {
+                @chown($f, $uid);
+                if ($g > 0) @chgrp($f, $g);
+            }
+            @chmod($f, 0644);
+        }
+    }
+
+    if ($bad) {
+        $path = rtrim(str_replace('\\', '/', dirname(dirname($base))), '/');
+        return [[
+            'category' => $cat,
+            'name'     => 'data/logs',
+            'status'   => 'warning',
+            'detail'   => implode('、', array_slice($bad, 0, 5)) . ' 的属主不是 web 用户（应为 ' . $refName . '），'
+                        . '当前升级脚本也没有权限修改。请在服务器以 root 执行：'
+                        . 'chown -R ' . $refName . ':' . $refName . ' ' . $path . '/data/logs'
+                        . ' && chmod -R 755 ' . $path . '/data/logs'
+                        . '；同时建议把计划任务的执行用户改为 ' . $refName . '（宝塔：计划任务 → 编辑 → 执行用户）。',
+        ]];
+    }
+
+    return [[
+        'category' => $cat,
+        'name'     => 'data/logs',
+        'status'   => $fixedCount > 0 ? 'fixed' : 'ok',
+        'detail'   => $fixedCount > 0
+            ? "已把 {$fixedCount} 个日期目录的属主改回 {$refName}"
+            : '日志目录属主与权限正常（' . count($dirs) . ' 个日期目录）',
+    ]];
+}
+
+/** 取属主名（供日志权限检测的提示文案用） */
+function _logOwnerName(string $path): string {
+    $uid = @fileowner($path);
+    if ($uid === false) {
+        return '未知';
+    }
+    if (function_exists('posix_getpwuid')) {
+        $pw = posix_getpwuid($uid);
+        if (is_array($pw) && isset($pw['name'])) {
+            return (string)$pw['name'];
+        }
+    }
+    return '#' . $uid;
+}
+
+// ========== 检测函数：废弃插件目录清理 ==========
+/**
+ * 递归删除目录（含所有文件与子目录）
+ * @return bool 全部删除成功返回 true
+ */
+function deleteDirectoryRecursive(string $dir): bool {
+    if (!is_dir($dir)) {
+        return true;
+    }
+    $ok = true;
+    try {
+        foreach (new DirectoryIterator($dir) as $item) {
+            if ($item->isDot()) continue;
+            $path = $item->getPathname();
+            if ($item->isDir()) {
+                if (!deleteDirectoryRecursive($path)) {
+                    $ok = false;
+                }
+            } else {
+                if (!@unlink($path)) {
+                    $ok = false;
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        return false;
+    }
+    if (!@rmdir($dir)) {
+        $ok = false;
+    }
+    return $ok;
+}
+
+/**
+ * 清理已并入核心的废弃插件目录（功能已内置，插件目录整体删除）
+ * 说明：删除后剩余配置项（如 plugin_rewrite_enabled）会由
+ *       checkOrphanSettings() 作为孤儿配置自动清理。
+ * @param array $obsoletePlugins [插件名 => 原因说明]
+ * @return array 检测结果项列表
+ */
+/**
+ * 默认模块补齐（核心模块系统）
+ * 程序自带「导航栏」「友情链接」两个默认模块，安装脚本会写入；
+ * 老站升级时在这里补齐（按 ident 幂等判断，已存在则跳过，不会覆盖站长改过的配置）。
+ */
+function checkDefaultModules(): array {
+    $items = [];
+    try {
+        if (!class_exists('ModuleModel')) {
+            require_once dirname(__DIR__) . '/core/ModuleModel.php';
+        }
+        $added = (new ModuleModel())->ensureDefaultModules();
+        if ($added > 0) {
+            $items[] = [
+                'category' => '核心模块系统',
+                'name' => '默认模块补齐',
+                'status' => 'fixed',
+                'detail' => "已补齐 {$added} 个默认模块（导航栏 / 友情链接，主题用 module('main_nav')、module('friend_links') 调用）",
+            ];
+            if (class_exists('Logger')) {
+                Logger::log('upgrade_tool', "默认模块补齐：新增 {$added} 个");
+            }
+        } else {
+            $items[] = [
+                'category' => '核心模块系统',
+                'name' => '默认模块补齐',
+                'status' => 'ok',
+                'detail' => '默认模块（main_nav / friend_links）均已存在，无需处理',
+            ];
+        }
+    } catch (Throwable $e) {
+        $items[] = [
+            'category' => '核心模块系统',
+            'name' => '默认模块补齐',
+            'status' => 'warning',
+            'detail' => '跳过：' . $e->getMessage(),
+        ];
+    }
+    return $items;
+}
+
+function checkObsoletePlugins(array $obsoletePlugins): array {
+    $items = [];
+    $pluginsDir = dirname(__DIR__) . '/plugins';
+    $changed = false;
+
+    foreach ($obsoletePlugins as $name => $reason) {
+        $dir = $pluginsDir . '/' . $name;
+
+        if (!is_dir($dir)) {
+            $items[] = [
+                'category' => '废弃插件清理',
+                'name' => 'plugins/' . $name,
+                'status' => 'ok',
+                'detail' => '插件目录不存在，无需清理',
+            ];
+            continue;
+        }
+
+        $removed = deleteDirectoryRecursive($dir);
+        if ($removed) {
+            $changed = true;
+            $items[] = [
+                'category' => '废弃插件清理',
+                'name' => 'plugins/' . $name,
+                'status' => 'fixed',
+                'detail' => $reason . '，插件目录已删除',
+            ];
+            if (class_exists('Logger')) {
+                Logger::log('upgrade_tool', "废弃插件清理：已删除 plugins/{$name}（{$reason}）");
+            }
+        } else {
+            $items[] = [
+                'category' => '废弃插件清理',
+                'name' => 'plugins/' . $name,
+                'status' => 'error',
+                'detail' => $reason . '，目录删除失败（请检查文件权限后重试）',
+            ];
+        }
+    }
+
+    // 目录已变动：清空插件扫描缓存，确保后续孤儿配置清理基于最新插件列表
+    if ($changed && class_exists('Plugin')) {
+        Plugin::clearCache();
+    }
+
+    return $items;
+}
+
+// ========== 检测函数：核心目录（admin/ 与 core/）旧文件清理 ==========
+/**
+ * 清理核心目录里「已被新版程序移除」的旧文件
+ *
+ * 逻辑：拿 $expectedCoreDirFiles 白名单比对目录实际内容，
+ *       清单之外的文件/子目录**直接删除**（不是提示）。
+ *       旧文件留着没有意义：可能报错、可能是已被废弃的入口、可能绕过新权限校验。
+ *       例外：以 . 开头的隐藏文件（.htaccess / .user.ini 等）属服务器配置，一律保留。
+ *
+ * ⚠️ 白名单必须与实际目录保持一致，改完 admin/ 或 core/ 跑一下
+ *    .workbuddy/tools/core_files_check.py，它会报出不一致。
+ *
+ * @param array $expectedFiles   [目录名 => 允许存在的文件名数组]
+ * @param array $deprecatedFiles [相对路径 => 原因说明]，用于给已知废弃文件一句人话交代
+ * @return array 检测结果项列表
+ */
+function checkCoreDirFiles(array $expectedFiles, array $deprecatedFiles = []): array {
+    $items = [];
+    $projectRoot = dirname(__DIR__);
+
+    foreach ($expectedFiles as $dirName => $allowed) {
+        $dir = $projectRoot . '/' . $dirName;
+
+        if (!is_dir($dir)) {
+            $items[] = [
+                'category' => '核心目录清理',
+                'name' => $dirName . '/',
+                'status' => 'warning',
+                'detail' => '目录不存在，跳过',
+            ];
+            continue;
+        }
+
+        $allowedMap = array_flip(array_map('strtolower', (array)$allowed));
+        $removed = [];
+        $failed  = [];
+        $hiddenKept = [];
+
+        try {
+            foreach (new DirectoryIterator($dir) as $entry) {
+                if ($entry->isDot()) {
+                    continue;
+                }
+                $name = $entry->getBasename();
+
+                // 隐藏文件（.htaccess / .user.ini / .git 等）属服务器配置，一律不动
+                if ($name !== '' && $name[0] === '.') {
+                    $hiddenKept[] = $name;
+                    continue;
+                }
+
+                // 子目录：这两个目录下不应存在子目录，整体删除
+                if ($entry->isDir()) {
+                    if (deleteDirectoryRecursive($entry->getPathname())) {
+                        $removed[] = $name . '/';
+                    } else {
+                        $failed[] = $name . '/';
+                    }
+                    continue;
+                }
+
+                // 白名单内：保留
+                if (isset($allowedMap[strtolower($name)])) {
+                    continue;
+                }
+
+                // 白名单外：直接删除
+                if (@unlink($entry->getPathname())) {
+                    $removed[] = $name;
+                } else {
+                    $failed[] = $name;
+                }
+            }
+        } catch (Throwable $e) {
+            $items[] = [
+                'category' => '核心目录清理',
+                'name' => $dirName . '/',
+                'status' => 'error',
+                'detail' => '扫描失败：' . $e->getMessage(),
+            ];
+            continue;
+        }
+
+        // 隐藏文件保留说明
+        $hiddenNote = '';
+        if (!empty($hiddenKept)) {
+            $hiddenNote = '（保留隐藏配置文件：' . implode(', ', array_slice($hiddenKept, 0, 4))
+                . (count($hiddenKept) > 4 ? ' 等' : '') . '）';
+        }
+
+        if (empty($removed) && empty($failed)) {
+            $items[] = [
+                'category' => '核心目录清理',
+                'name' => $dirName . '/',
+                'status' => 'ok',
+                'detail' => '目录干净，无残留旧文件' . $hiddenNote,
+            ];
+            continue;
+        }
+
+        if (!empty($removed)) {
+            $detail = '已删除 ' . count($removed) . ' 个旧文件：' . implode(', ', array_slice($removed, 0, 8));
+            if (count($removed) > 8) {
+                $detail .= ' 等';
+            }
+            $detail .= $hiddenNote;
+
+            // 已知废弃文件附一句原因，让站长知道为什么被删
+            $knownReasons = [];
+            foreach ($removed as $one) {
+                $base = rtrim($one, '/');
+                $key  = $dirName . '/' . $base;
+                if (isset($deprecatedFiles[$key])) {
+                    $knownReasons[] = $base . '（' . $deprecatedFiles[$key] . '）';
+                }
+            }
+            if (!empty($knownReasons)) {
+                $detail .= '；其中已知废弃项：' . implode('；', $knownReasons);
+            }
+
+            $items[] = [
+                'category' => '核心目录清理',
+                'name' => $dirName . '/',
+                'status' => 'fixed',
+                'detail' => $detail,
+            ];
+
+            if (class_exists('Logger')) {
+                Logger::log('upgrade_tool', "核心目录清理：{$dirName}/ 已删除 " . count($removed) . ' 个旧文件 → ' . implode(', ', $removed));
+            }
+        }
+
+        if (!empty($failed)) {
+            $items[] = [
+                'category' => '核心目录清理',
+                'name' => $dirName . '/',
+                'status' => 'error',
+                'detail' => '以下文件删除失败（请检查文件权限后手动删除）：' . implode(', ', array_slice($failed, 0, 8)),
+            ];
+        }
+    }
+
+    // 兜底核对：已知废弃文件若还在（说明上面删除失败），明确指出
+    foreach ($deprecatedFiles as $rel => $reason) {
+        if (!file_exists($projectRoot . '/' . $rel)) {
+            continue;
+        }
+        $items[] = [
+            'category' => '核心目录清理',
+            'name' => $rel,
+            'status' => 'error',
+            'detail' => $reason . '；该文件仍存在，自动删除失败，请手动删除',
+        ];
     }
 
     return $items;
@@ -801,8 +1729,395 @@ function checkPluginTables(): array {
     return $items;
 }
 
-// ========== 检测函数：本地文件检测（含废弃后台文件） ==========
-function checkLocalFiles(array $expectedRootFiles, array $expectedRootDirs, array $junkExtensions, array $junkFileNames, array $deprecatedAdminFiles): array {
+// ========== 检测函数：多余配置项清理（第三方插件/主题残留设置） ==========
+/**
+ * 清理 settings 表中已卸载/已删除的第三方插件与主题残留配置
+ * 规则：
+ *  - plugin_{插件名}_* ：plugins/{插件名} 目录不存在 → 视为孤儿配置，删除；
+ *  - theme_{主题名}_* ：templates/{主题名} 目录不存在 → 视为孤儿配置，删除；
+ *  - 目录仍然存在的插件/主题，其配置一律保留（即使插件处于停用状态）；
+ *  - 无 plugin_/theme_ 前缀的核心配置项不处理。
+ * @return array 检测结果项列表
+ */
+function checkOrphanSettings(): array {
+    $items = [];
+    try {
+        $settingsTbl = Database::table('settings');
+        $rows = Database::query("SELECT setting_key FROM {$settingsTbl}");
+
+        // 已安装插件/主题的目录名
+        $pluginNames = [];
+        foreach (Plugin::scan() as $pname => $pinfo) {
+            $pluginNames[$pname] = true;
+        }
+        $themeNames = [];
+        foreach (Theme::scan() as $tname => $tinfo) {
+            $themeNames[$tname] = true;
+        }
+
+        // 归类孤儿配置：命名空间 => [具体 key]
+        $orphans = [];
+        foreach ($rows as $row) {
+            $key = (string)($row['setting_key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
+            if (str_starts_with($key, 'plugin_')) {
+                $known = false;
+                foreach ($pluginNames as $pname => $_) {
+                    if (str_starts_with($key, 'plugin_' . $pname . '_')) {
+                        $known = true;
+                        break;
+                    }
+                }
+                if (!$known) {
+                    $name = preg_match('/^plugin_([^_]+)/', $key, $m) ? $m[1] : substr($key, 7);
+                    $orphans['plugin_' . $name . '_*'][] = $key;
+                }
+            } elseif (str_starts_with($key, 'theme_')) {
+                $known = false;
+                foreach ($themeNames as $tname => $_) {
+                    if (str_starts_with($key, 'theme_' . $tname . '_')) {
+                        $known = true;
+                        break;
+                    }
+                }
+                if (!$known) {
+                    $name = preg_match('/^theme_([^_]+)/', $key, $m) ? $m[1] : substr($key, 6);
+                    $orphans['theme_' . $name . '_*'][] = $key;
+                }
+            }
+        }
+
+        if (empty($orphans)) {
+            $items[] = [
+                'category' => '多余配置清理',
+                'name' => 'settings 设置表',
+                'status' => 'ok',
+                'detail' => '未发现已卸载插件/主题的残留配置',
+            ];
+            return $items;
+        }
+
+        $total = 0;
+        foreach ($orphans as $ns => $keys) {
+            $deleted = 0;
+            foreach ($keys as $key) {
+                Database::execute("DELETE FROM {$settingsTbl} WHERE setting_key = ?", [$key]);
+                $deleted++;
+            }
+            $total += $deleted;
+            $samples = array_slice($keys, 0, 3);
+            $detail = '已删除 ' . $deleted . ' 项：' . implode('、', $samples)
+                    . ($deleted > count($samples) ? ' 等共 ' . $deleted . ' 项' : '');
+            $items[] = [
+                'category' => '多余配置清理',
+                'name' => $ns,
+                'status' => 'fixed',
+                'detail' => $detail,
+            ];
+        }
+
+        if (class_exists('Logger')) {
+            Logger::log('upgrade_tool', "多余配置清理完成，共删除 {$total} 项（第三方插件/主题残留设置）");
+        }
+    } catch (Throwable $e) {
+        $items[] = [
+            'category' => '多余配置清理',
+            'name' => 'settings 设置表',
+            'status' => 'error',
+            'detail' => '清理失败: ' . $e->getMessage(),
+        ];
+    }
+    return $items;
+}
+
+// ========== 检测函数：旧配置键迁移（无前缀 → plugin_ 前缀统一） ==========
+/**
+ * 将早期插件遗留的无前缀配置键迁移为 plugin_{插件名}_ 前缀键
+ * 规则：旧键存在且新键不存在时复制（避免覆盖用户在新键上的值）；迁移后删除旧键。
+ * 覆盖：auto-link（autolink_*）、wormhole（wormhole_enable 等，block_all_ip 属核心共享键不迁移）
+ * @return array 检测结果项列表
+ */
+function checkLegacyKeyMigration(): array {
+    $items = [];
+    try {
+        $settingsTbl = Database::table('settings');
+
+        // 迁移映射：旧键 => [插件名, 新键]
+        $mapping = [
+            // auto-link 插件（plugin_auto-link_*）
+            'autolink_enable'           => ['auto-link', 'enable'],
+            'autolink_need_review'      => ['auto-link', 'need_review'],
+            'autolink_default_category' => ['auto-link', 'default_category'],
+            'autolink_banned_words'     => ['auto-link', 'banned_words'],
+            // wormhole 插件（plugin_wormhole_*）
+            'wormhole_enable'           => ['wormhole', 'enable'],
+            'wormhole_need_review'      => ['wormhole', 'need_review'],
+            'wormhole_fallback_category'=> ['wormhole', 'fallback_category'],
+        ];
+
+        $migrated = 0;
+        $details = [];
+        foreach ($mapping as $oldKey => [$plugin, $newKey]) {
+            $oldRow = Database::queryOne("SELECT setting_value FROM {$settingsTbl} WHERE setting_key = ?", [$oldKey]);
+            if (!$oldRow) {
+                continue; // 旧键不存在，无需迁移
+            }
+            $newFullKey = 'plugin_' . $plugin . '_' . $newKey;
+            $newRow = Database::queryOne("SELECT setting_key FROM {$settingsTbl} WHERE setting_key = ?", [$newFullKey]);
+            if ($newRow) {
+                // 新键已存在：删除旧键（避免残留）
+                Database::execute("DELETE FROM {$settingsTbl} WHERE setting_key = ?", [$oldKey]);
+                $details[] = "{$oldKey} → {$newFullKey}（已存在，清除旧键）";
+            } else {
+                // 复制旧值到新键后删除旧键
+                Database::execute(
+                    "INSERT INTO {$settingsTbl} (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+                    [$newFullKey, (string)$oldRow['setting_value']]
+                );
+                Database::execute("DELETE FROM {$settingsTbl} WHERE setting_key = ?", [$oldKey]);
+                $details[] = "{$oldKey} → {$newFullKey}";
+            }
+            $migrated++;
+        }
+
+        if ($migrated === 0) {
+            $items[] = [
+                'category' => '配置键迁移',
+                'name' => 'settings 设置表',
+                'status' => 'ok',
+                'detail' => '未发现旧版无前缀配置键，无需迁移',
+            ];
+            return $items;
+        }
+
+        if (class_exists('Logger')) {
+            Logger::log('upgrade_tool', "配置键前缀迁移完成，共迁移 {$migrated} 项： " . implode('；', $details));
+        }
+        $items[] = [
+            'category' => '配置键迁移',
+            'name' => 'settings 设置表',
+            'status' => 'fixed',
+            'detail' => '已迁移 ' . $migrated . ' 项旧配置键：' . implode('；', $details),
+        ];
+    } catch (Throwable $e) {
+        $items[] = [
+            'category' => '配置键迁移',
+            'name' => 'settings 设置表',
+            'status' => 'error',
+            'detail' => '迁移失败: ' . $e->getMessage(),
+        ];
+    }
+    return $items;
+}
+
+/**
+ * HTML 源码字段历史转义修复
+ *
+ * 旧版后台在保存「收录规则 / 广告代码 / 站点底部 HTML / 模块 HTML」这类输入框时，
+ * 会把内容按 HTML 实体写进库（<ol> 变成 &lt;ol&gt;）。这种数据过一遍前台
+ * strip_tags() 之后只会把实体原样吐出来，永远渲染不出真正的标签；而且站长
+ * 每保存一次就可能再叠一层，形成"存一次、前台变源码一次"的恶性循环。
+ *
+ * 新版本已改为「文本框 = HTML 源码编辑器」：保存端 Security::normalizeHtml() 只做
+ * 白名单清洗、**不再解码**（见该方法注释），所以历史脏数据不会在站长下次保存时被
+ * 顺手修好，必须在这里一次性迁移。
+ *
+ * 安全边界（判据必须保守，宁可漏迁也不能误伤）：
+ *   - 只处理白名单字段，普通文本配置一律不动
+ *   - 只处理"确实含标签形状实体"（&lt;div / &lt;/div …）的值，避免误伤正常文本
+ *   - **只处理整份内容都被转义的值**（值里一个真标签都没有）。一旦发现真标签，
+ *     说明是"真标签 + 站长刻意转义"的混合内容，解码会把站长想当文字显示的部分
+ *     变成真标签，必须跳过
+ *   - 只解码一层，不做递归
+ */
+function checkLegacyHtmlEscaping(): array {
+    $items = [];
+
+    // 判定某个配置键是否属于「HTML 源码」字段（与 Security::normalizeHtml() 的使用点保持一致）
+    $isHtmlSourceKey = static function (string $key): bool {
+        // plugin_submit_rules 是历史键（2026-09-20 并入核心后改名为 submit_rules），一并兼容
+        if (in_array($key, ['site_footer', 'plugin_submit_rules', 'submit_rules'], true)) {
+            return true;
+        }
+        return strpos($key, 'plugin_ad_') === 0; // 广告位 plugin_ad_xxx，前台按 HTML 输出
+    };
+
+    // 只有出现"标签形状的实体"才认为被转义过：&lt;div、&lt;/div、&lt;a …
+    $looksEscaped = static function (string $v): bool {
+        return (bool)preg_match('/&lt;\/?[a-z][a-z0-9]*/i', $v);
+    };
+
+    // 但"含实体"不等于"是历史脏数据"：
+    //   历史脏数据 = **整份内容**都被老版本按实体写库（值里一个真标签都没有）
+    //   站长的刻意写法 = 容器是真标签、内层某个链接/代码被转义，
+    //                    例如 <li>友链代码如下：&lt;a href=…&gt;友链&lt;/a&gt;</li>
+    // 后者是站长**故意**要前台显示成文字的，解码会把它变成真链接、文字消失。
+    // 所以再加一道门槛：值里只要已经存在真标签，就判定为混合内容，一律不动。
+    $hasRealTags = static function (string $v): bool {
+        return (bool)preg_match('/<\/?[a-z][a-z0-9]*(\s[^>]*)?>/i', $v);
+    };
+
+    // 统一的还原动作：解码一层 + 白名单清洗。
+    // 注意这与保存端已**不一致**（保存端不再解码）——这是有意的：
+    // 保存端无法区分"刻意转义"和"历史脏数据"，所以在保存端解码会误伤；
+    // 迁移是一次性的、并且有 $hasRealTags 这道额外门槛，才能安全地解码。
+    $restore = static function (string $v): string {
+        return Security::cleanHtml(html_entity_decode($v, ENT_QUOTES | ENT_HTML5, 'UTF-8'), 0);
+    };
+
+    $fixed = [];
+    try {
+        // 1) settings 表中的 HTML 源码字段
+        $settingsTbl = Database::table('settings');
+        foreach (Database::query("SELECT setting_key, setting_value FROM {$settingsTbl}") as $row) {
+            $key = (string)($row['setting_key'] ?? '');
+            $val = (string)($row['setting_value'] ?? '');
+            // 判定历史脏数据：含标签形状实体，且整份值里没有任何真标签
+            if ($val === '' || !$isHtmlSourceKey($key) || !$looksEscaped($val) || $hasRealTags($val)) {
+                continue;
+            }
+            $decoded = $restore($val);
+            if ($decoded === '' || $decoded === $val) {
+                continue;
+            }
+            Database::execute(
+                "UPDATE {$settingsTbl} SET setting_value = ? WHERE setting_key = ?",
+                [$decoded, $key]
+            );
+            $fixed[] = 'settings.' . $key;
+        }
+
+        // 2) modules 表：type=html 的模块，自定义 HTML 存在 config.html
+        $modulesTbl = Database::table('modules');
+        foreach (Database::query("SELECT id, config FROM {$modulesTbl} WHERE type = ?", ['html']) as $row) {
+            $cfg = json_decode((string)($row['config'] ?? ''), true);
+            if (!is_array($cfg) || empty($cfg['html']) || !is_string($cfg['html'])) {
+                continue;
+            }
+            $val = $cfg['html'];
+            // 同上：混合内容（已有真标签 + 刻意转义）不动
+            if (!$looksEscaped($val) || $hasRealTags($val)) {
+                continue;
+            }
+            $decoded = $restore($val);
+            if ($decoded === '' || $decoded === $val) {
+                continue;
+            }
+            $cfg['html'] = $decoded;
+            $json = json_encode($cfg, JSON_UNESCAPED_UNICODE);
+            if ($json === false) {
+                continue;
+            }
+            Database::execute("UPDATE {$modulesTbl} SET config = ? WHERE id = ?", [$json, (int)$row['id']]);
+            $fixed[] = 'modules#' . (int)$row['id'] . '.html';
+        }
+    } catch (Throwable $e) {
+        return [[
+            'category' => 'HTML 转义修复',
+            'name' => 'HTML 源码字段',
+            'status' => 'error',
+            'detail' => '修复失败: ' . $e->getMessage(),
+        ]];
+    }
+
+    if (!$fixed) {
+        return [[
+            'category' => 'HTML 转义修复',
+            'name' => 'HTML 源码字段',
+            'status' => 'ok',
+            'detail' => '收录规则 / 广告代码 / 站点底部 HTML / 模块 HTML 均未发现被转义的实体，无需修复',
+        ]];
+    }
+
+    if (class_exists('Logger')) {
+        Logger::log('upgrade_tool', 'HTML 源码字段历史转义修复 ' . count($fixed) . ' 项：' . implode('；', $fixed));
+    }
+    return [[
+        'category' => 'HTML 转义修复',
+        'name' => 'HTML 源码字段',
+        'status' => 'fixed',
+        'detail' => '已将 ' . count($fixed) . ' 个字段从实体还原为原始 HTML（前台将直接渲染标签）：' . implode('；', $fixed),
+    ]];
+}
+
+/**
+ * 模块类型迁移：categories（分类宫格）→ category_list（导航分类列表）
+ *
+ * 「分类宫格」这个类型已下线：分类类模块现在按数据源拆成两个 ——
+ * 「导航分类列表」（核心，站点分类 + 分类下挂最新收录站点）和
+ * 「文章分类列表」（article 插件，文章分类 + 分类下挂最新文章）。
+ *
+ * 已有站点若用 categories 建过模块，类型一删它们就会变成
+ * 「后台列表里还在、前台却渲染不出来」的幽灵，所以这里统一改成 category_list。
+ *
+ * 配置不用动：两者都用 category_ids / per_category 两个键，语义一致；
+ * 宫格存下来的 per_category 一般是 0（纯入口），转过去后仍是纯入口的分类列表。
+ */
+function checkModuleTypeMigration(): array {
+    $cat  = '模块类型迁移';
+    $name = '分类宫格 → 导航分类列表';
+
+    if (!class_exists('ModuleModel') || !class_exists('Database')) {
+        return [[
+            'category' => $cat, 'name' => $name, 'status' => 'ok',
+            'detail' => '核心尚未就绪，跳过',
+        ]];
+    }
+
+    try {
+        $tbl  = Database::table('modules');
+        $rows = Database::query("SELECT id FROM {$tbl} WHERE type = ?", ['categories']);
+    } catch (Throwable $e) {
+        return [[
+            'category' => $cat, 'name' => $name, 'status' => 'error',
+            'detail' => '迁移失败: ' . $e->getMessage(),
+        ]];
+    }
+
+    $ids = [];
+    foreach ((is_array($rows) ? $rows : []) as $r) {
+        $id = (int)($r['id'] ?? 0);
+        if ($id > 0) {
+            $ids[] = $id;
+        }
+    }
+
+    if (empty($ids)) {
+        return [[
+            'category' => $cat, 'name' => $name, 'status' => 'ok',
+            'detail' => '没有使用已下线类型「分类宫格」的模块，无需迁移',
+        ]];
+    }
+
+    try {
+        $holders = implode(',', array_fill(0, count($ids), '?'));
+        Database::execute(
+            "UPDATE {$tbl} SET type = ?, updated_at = NOW() WHERE id IN ({$holders})",
+            array_merge(['category_list'], $ids)
+        );
+    } catch (Throwable $e) {
+        return [[
+            'category' => $cat, 'name' => $name, 'status' => 'error',
+            'detail' => '迁移失败: ' . $e->getMessage(),
+        ]];
+    }
+
+    if (class_exists('Logger')) {
+        Logger::log('upgrade_tool', '模块类型迁移 categories → category_list ' . count($ids) . ' 个：' . implode(',', $ids));
+    }
+
+    return [[
+        'category' => $cat,
+        'name'     => $name,
+        'status'   => 'fixed',
+        'detail'   => '已将 ' . count($ids) . ' 个「分类宫格」模块改为「导航分类列表」，配置原样保留'
+                    . '（per_category=0 的仍是纯分类入口，不会突然多挂内容）',
+    ]];
+}
+
+function checkLocalFiles(array $expectedRootFiles, array $expectedRootDirs, array $junkExtensions, array $junkFileNames): array {
     $items = [];
     $projectRoot = dirname(__DIR__);
     $redundantFiles = [];
@@ -891,25 +2206,7 @@ function checkLocalFiles(array $expectedRootFiles, array $expectedRootDirs, arra
         ];
     }
 
-    // 4. 废弃后台文件检测（功能已被插件接管）
-    foreach ($deprecatedAdminFiles as $file => $reason) {
-        $fullPath = $projectRoot . '/' . $file;
-        if (file_exists($fullPath)) {
-            $items[] = [
-                'category' => '本地文件检测',
-                'name' => '废弃文件 ' . $file,
-                'status' => 'warning',
-                'detail' => $reason . '，建议删除',
-            ];
-        } else {
-            $items[] = [
-                'category' => '本地文件检测',
-                'name' => '废弃文件 ' . $file,
-                'status' => 'ok',
-                'detail' => $reason,
-            ];
-        }
-    }
+    // 4. 废弃后台/核心文件由 checkCoreDirFiles() 统一清理（白名单比对 + 直接删除），此处不再重复检测
 
     return $items;
 }
@@ -927,9 +2224,9 @@ function checkPermissions(string $projectRoot): array {
     $checkList = [
         // 目录
         ['path' => 'data',          'type' => 'dir',  'desc' => '数据目录'],
-        ['path' => 'data/updates',  'type' => 'dir',  'desc' => '更新缓存'],
         ['path' => 'data/backups',  'type' => 'dir',  'desc' => '系统备份'],
-        ['path' => 'data/sitemaps', 'type' => 'dir',  'desc' => '站点地图'],
+        ['path' => 'data/appcenter',  'type' => 'dir',  'desc' => '应用中心缓存与备份'],
+        ['path' => 'data/sitemap', 'type' => 'dir',  'desc' => '站点地图'],
         ['path' => 'admin',         'type' => 'dir',  'desc' => '后台目录'],
         ['path' => 'api',           'type' => 'dir',  'desc' => 'API接口'],
         ['path' => 'assets',        'type' => 'dir',  'desc' => '静态资源'],
@@ -1166,7 +2463,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET'):
                     <div class="checkbox"></div>
                     <div class="info">
                         <div class="title"><i class="ti ti-database"></i> 数据库结构检测</div>
-                        <div class="desc">检查核心表、字段、索引是否完整，缺少的自动添加，多余的自动删除，已启用插件的表和字段也会检测</div>
+                        <div class="desc">检查核心表、字段、索引是否完整，缺少的自动添加，多余的自动删除；同时自动清理已卸载/已删除的第三方插件与主题残留的数据库配置项（plugin_*/theme_* 孤儿设置）。已启用插件的表和字段也会检测</div>
                     </div>
                     <input type="checkbox" name="check_db" id="check_db" value="1" checked hidden>
                 </label>
@@ -1177,7 +2474,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET'):
                     <div class="checkbox"></div>
                     <div class="info">
                         <div class="title"><i class="ti ti-folder-search"></i> 本地文件检测</div>
-                        <div class="desc">扫描项目目录中的冗余文件、临时文件（.bak/.tmp/.swp 等）、系统垃圾文件和调试测试文件、废弃后台文件</div>
+                        <div class="desc">清理 admin/ 与 core/ 目录中已被新版程序移除的残留旧文件（白名单比对，多余的直接删除），并扫描项目目录中的冗余文件、临时文件（.bak/.tmp/.swp 等）、系统垃圾文件和调试测试文件</div>
                     </div>
                     <input type="checkbox" name="check_files" id="check_files" value="1" checked hidden>
                 </label>
@@ -1233,21 +2530,61 @@ $checkItems = [];
 // 阶段 1: 环境检查（始终执行）
 $checkItems = array_merge($checkItems, checkEnvironment());
 
+// 阶段 1.5: 废弃插件目录清理（功能已并入核心自带功能，始终执行，删除后其残留配置归入孤儿配置清理）
+$checkItems = array_merge($checkItems, checkObsoletePlugins($obsoletePlugins));
+
+// 阶段 1.6: 日志目录属主/权限（计划任务以 root 建目录会导致白天日志静默丢失，始终执行）
+$checkItems = array_merge($checkItems, checkLogPermissions());
+
+// 阶段 1.7: 应用中心配置迁移（必须在「多余配置清理」之前，否则旧键会被当孤儿配置删掉）
+$checkItems = array_merge($checkItems, checkAppcenterConfigMigration());
+
+// 阶段 1.8: 收录配置迁移（提交收录 2026-09-20 并入核心，同样必须在「多余配置清理」之前）
+$checkItems = array_merge($checkItems, checkSubmitConfigMigration());
+
 // 阶段 2-4: 数据库检测
 if ($checkDb) {
     // 废弃表清理
     $checkItems = array_merge($checkItems, checkAbandonedTables($abandonedTables, $prefix));
 
+    // 名字里带字面量 {prefix} 的错表清理（插件把 {prefix} 直接写进 CREATE 语句导致）
+    $checkItems = array_merge($checkItems, checkLiteralPrefixTables($literalPrefixTables));
+
+    // 插件自建表命名统一（旧通用名 → 前缀_插件key_表名）
+    // ⚠️ 必须排在「插件表检测」之前：那边会按新 schema 建新表，先建了新表这里就会判定「新旧同时存在」而中止。
+    $checkItems = array_merge($checkItems, migratePluginTables($prefix, $pluginTableRenames));
+
     // 核心表检测
     $checkItems = array_merge($checkItems, checkCoreTables($expectedSchema, $prefix, $abandonedFields));
 
+    // 核心模块系统：补齐默认模块（导航栏 / 友情链接）
+    $checkItems = array_merge($checkItems, checkDefaultModules());
+
     // 插件表检测
     $checkItems = array_merge($checkItems, checkPluginTables());
+
+    // 表备注同步（必须排在所有建表检测之后：先把表建齐，再统一补/修表注释）
+    $checkItems = array_merge($checkItems, syncTableComments($prefix, collectExpectedTableComments($expectedSchema)));
+
+    // 多余配置清理（第三方插件/主题残留设置）
+    $checkItems = array_merge($checkItems, checkOrphanSettings());
+
+    // 旧配置键前缀迁移（autolink_* / wormhole_* 无前缀 → plugin_ 前缀）
+    $checkItems = array_merge($checkItems, checkLegacyKeyMigration());
+
+    // HTML 源码字段历史转义修复（库中 &lt;ol&gt; 实体 → 原始 <ol>，修复前台只显示源码的问题）
+    $checkItems = array_merge($checkItems, checkLegacyHtmlEscaping());
+
+    // 模块类型迁移（已下线的 categories「分类宫格」→ category_list「导航分类列表」）
+    $checkItems = array_merge($checkItems, checkModuleTypeMigration());
 }
 
-    // 阶段 5: 本地文件检测（含废弃后台文件）
+    // 阶段 5: 核心目录清理（admin/ 与 core/ 的残留旧文件，白名单比对后直接删除）
     if ($checkFiles) {
-        $checkItems = array_merge($checkItems, checkLocalFiles($expectedRootFiles, $expectedRootDirs, $junkExtensions, $junkFileNames, $deprecatedAdminFiles));
+        $checkItems = array_merge($checkItems, checkCoreDirFiles($expectedCoreDirFiles, $deprecatedAdminFiles));
+
+        // 阶段 5.1: 本地文件检测
+        $checkItems = array_merge($checkItems, checkLocalFiles($expectedRootFiles, $expectedRootDirs, $junkExtensions, $junkFileNames));
 
         // 阶段 6: 文件权限检测（独立区域）
         $projectRoot = dirname(__DIR__);

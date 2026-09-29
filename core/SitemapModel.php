@@ -56,8 +56,12 @@ class SitemapModel
 
     /**
      * 将相对 URL 转为绝对 URL
+     *
+     * public 是为了给插件用：插件注册 sitemap_urls 钩子贡献自己的 URL 时，
+     * 需要和核心同一套基准地址算法（SITE_URL 优先，否则按当前请求推导），
+     * 否则生成的 sitemap 里可能混进 localhost 之类的错误域名。
      */
-    private static function absoluteUrl(string $relativeUrl): string
+    public static function absoluteUrl(string $relativeUrl): string
     {
         $base = self::getBaseUrl();
         // 如果已经是绝对 URL，直接返回
@@ -91,12 +95,9 @@ class SitemapModel
             'priority'   => 1.0,
         ];
 
-        // 2. 提交收录页（优先读取 submit 插件配置）
+        // 2. 提交收录页（核心自带功能：2026-09-20 起不再依赖 submit 插件，开关 enable_submit）
         $settingsModel = new SettingsModel();
-        $pluginEnable = Plugin::config('submit', 'enable_submit', null);
-        $enableSubmit = ($pluginEnable !== null)
-            ? ($pluginEnable === '1')
-            : ($settingsModel->get('enable_submit', '1') === '1');
+        $enableSubmit = setting('enable_submit', '1') === '1';
         if ($enableSubmit) {
             $urls[] = [
                 'loc'        => self::absoluteUrl(Rewrite::url('submit')),
@@ -106,16 +107,8 @@ class SitemapModel
             ];
         }
 
-        // 3. 虫洞联盟页
-        $wormholeEnable = $settingsModel->get('wormhole_enable', '0');
-        if ($wormholeEnable === '1') {
-            $urls[] = [
-                'loc'        => self::absoluteUrl(Rewrite::url('wormhole')),
-                'lastmod'    => date('Y-m-d'),
-                'changefreq' => 'weekly',
-                'priority'   => 0.6,
-            ];
-        }
+        // 注：原「虫洞联盟页」由 core 直接判断插件是否启用来决定是否收录。
+        // 2026-09-20 起改由插件自己注册 sitemap_urls 钩子贡献 URL，此处不再出现插件名。
 
         // 4. 分类页 + 分类分页
         $catModel = new CategoryModel();
@@ -167,33 +160,14 @@ class SitemapModel
             ];
         }
 
-        // 6. 文章页（文章发布插件启用时）
-        if (class_exists('Plugin') && Plugin::isEnabled('article') && class_exists('ArticleModel')) {
-            $articleModel = new ArticleModel();
-            $articles = $articleModel->getList(1, 10000);
+        // 注：原「文章页 / 文章详情页」由 core 直接判断文章插件是否启用来决定是否收录，
+        // 还依赖了定义在插件文件里的 ArticleModel 类。2026-09-20 起改由文章插件自己
+        // 注册 sitemap_urls 钩子贡献 URL，核心不再认识任何插件。
 
-            // 文章列表页
-            $urls[] = [
-                'loc'        => self::absoluteUrl(Rewrite::url('article_list')),
-                'lastmod'    => date('Y-m-d'),
-                'changefreq' => 'daily',
-                'priority'   => 0.6,
-            ];
-
-            // 文章详情页
-            foreach ($articles as $art) {
-                $artUrl = Rewrite::url('article', ['id' => (int)$art['id']]);
-                $lastmod = $art['updated_at'] ?: $art['created_at'];
-                $urls[] = [
-                    'loc'        => self::absoluteUrl($artUrl),
-                    'lastmod'    => date('Y-m-d', strtotime($lastmod)),
-                    'changefreq' => 'weekly',
-                    'priority'   => 0.6,
-                ];
-            }
-        }
-
-        return $urls;
+        // 通用扩展点：插件经 Plugin::addFilter('sitemap_urls', ...) 追加自己的 URL。
+        // 插件停用时不注册过滤器 → URL 自动消失，核心无需知道插件是否存在。
+        // 每条 URL 格式：['loc' => 绝对URL, 'lastmod' => Y-m-d, 'changefreq' => 'daily', 'priority' => 0.6]
+        return Plugin::filter('sitemap_urls', $urls);
     }
 
     /**

@@ -116,6 +116,8 @@ switch ($action) {
             $err = (is_array($file) && isset($file['error'])) ? $file['error'] : '未知错误';
             $result = ['success' => false, 'message' => '下载更新包失败: ' . $err];
         } else {
+            // 只保留刚下载的更新包，清理服务器上遗留的历史下载包（避免 data/updates 无限堆积）
+            Updater::cleanOldPackages(basename($file));
             $result = ['success' => true, 'file' => basename($file)];
         }
         break;
@@ -147,12 +149,20 @@ switch ($action) {
             $result = ['success' => false, 'message' => '备份失败，安装已中止'];
             break;
         }
-        Updater::cleanOldBackups(5);
+        Updater::cleanOldBackups(Updater::BACKUP_KEEP);
 
         // 2. 执行安装
         $result = Updater::install($packageFile);
 
-        // 3. 如果前端传了版本号，优先用这个（ikun_nav.php 里的最权威）
+        // 3. 安装成功：删除下载包并清理更新缓存（历史更新包 + 逐文件备份），避免占用服务器空间
+        if (!empty($result['success'])) {
+            @unlink($packageFile);
+            Updater::cleanOldPackages();
+            Updater::rmDir(Updater::cacheDir() . '/file-backups');
+            $result['message'] = ($result['message'] ?? '更新安装成功') . '，更新包已自动清理';
+        }
+
+        // 4. 如果前端传了版本号，优先用这个（ikun_nav.php 里的最权威）
         if (!empty($expectedVersion)) {
             $result['new_version'] = $expectedVersion;
             // 自动同步写入 bootstrap.php

@@ -14,7 +14,12 @@ $chartJs = '<script src="/templates/default/js/chart.min.js"></script>';
                     <?= htmlspecialchars(mb_substr($site['name'] ?? '', 0, 1)) ?>
                 </div>
                 <div class="site-header-info">
-                    <h1><?= htmlspecialchars($site['name'] ?? '') ?></h1>
+                    <div class="site-name-row">
+                        <h1><?= htmlspecialchars($site['name'] ?? '') ?></h1>
+                        <?php if (!empty($site['subtitle'])): ?>
+                        <span class="site-subtitle-badge" title="<?= htmlspecialchars($site['subtitle']) ?>"><?= htmlspecialchars($site['subtitle']) ?></span>
+                        <?php endif; ?>
+                    </div>
                     <div class="site-url">
                         <a href="<?= htmlspecialchars(normalizeSiteUrl($site['url'] ?? '')) ?>" target="_blank" rel="noopener">
                             <?= htmlspecialchars(parseDomain($site['url'] ?? '')) ?>
@@ -35,6 +40,18 @@ $chartJs = '<script src="/templates/default/js/chart.min.js"></script>';
                                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
                             </svg>
                             更新数据
+                        </button>
+                        <?php /* 收藏按钮由多用户插件提供（mu_favorite_button），插件未启用/模块关闭时自动不显示 */ ?>
+                        <?php if (function_exists('mu_favorite_button')): ?>
+                            <?= mu_favorite_button(is_array($site ?? null) ? $site : [], 'btn-refresh') ?>
+                        <?php endif; ?>
+                        <button type="button" class="btn-refresh" id="btnShareSite" data-share-title="<?= Theme::eAttr($site['name'] ?? '') ?>" title="复制标题和链接，方便分享给好友">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
+                                <polyline points="16 6 12 2 8 6"></polyline>
+                                <line x1="12" y1="2" x2="12" y2="15"></line>
+                            </svg>
+                            分享
                         </button>
                     </div>
                 </div>
@@ -108,8 +125,9 @@ $chartJs = '<script src="/templates/default/js/chart.min.js"></script>';
             </a>
         </div>
 
+        <?php Plugin::hook('before_content', [$site ?? []]); ?>
+
         <div class="site-details">
-            <?php Plugin::hook('before_content', [$site ?? []]); ?>
             <div class="detail-row">
                 <div class="detail-label">描述：</div>
                 <div class="detail-value"><?= htmlspecialchars($site['description'] ?? '') ?></div>

@@ -2,28 +2,165 @@
 /**
  * 伪静态系统 - URL 解析、生成、规则管理
  * 支持三种模式：dynamic（动态）/ rewrite（伪静态）/ index（index.php式）
+ *
+ * 插件可扩展路由：插件在 include.php 中注册 rewrite_routes 过滤器即可拥有
+ * 自己的伪静态 URL（解析、生成、后台伪静态设置表单项三处自动生效）：
+ *   Plugin::addFilter('rewrite_routes', function ($routes) {
+ *       $routes['mykey'] = [
+ *           'format' => 'myplugin/{%id%}/',   // 支持 {%slug%}/{%id%}/{%page%}/{%q%} 占位符
+ *           'page'   => 'myplugin_detail',    // 路由参数 page 标识（Route 分发依据）
+ *           'label'  => '我的插件页',          // 后台伪静态设置表单显示名
+ *           'placeholders' => '{%id%} = ID',  // 表单提示（可选）
+ *           'group'  => '我的插件名',          // 后台设置页的分组标题（可选，同组路由折叠在一个标题下）
+ *       ];
+ *       return $routes;
+ *   });
+ * 页面渲染则注册 route_dispatch 过滤器认领（见 core/Route.php）。
  */
 class Rewrite
 {
-    // 默认 URL 格式
-    private static array $defaults = [
-        'home'          => '/',
-        'category'      => 'category/{%slug%}/',
-        'category_page' => 'category/{%slug%}/page-{%page%}/',
-        'site'          => 'site/{%id%}/',
-        'search'        => 'search/',
-        'submit'        => 'submit/',
-        'wormhole'      => 'wormhole/',
-        'article_list'  => 'articles/',
-        'article'       => 'article/{%id%}/',
+    /**
+     * 核心自带路由总表 —— 核心路由的【唯一维护点】
+     *
+     * 2026-09-20 之前，同一个核心路由要写在三个地方（默认 URL 格式 $defaults、
+     * 核心 key 白名单 CORE_KEYS、后台表单项 getUrlItems），加一个路由要改三处，
+     * 漏一处就出现「后台能设但前台不认」这类半残路由。现在三处全部从这张表派生。
+     *
+     * 字段说明：
+     *   format       默认 URL 格式，支持 {%slug%} / {%id%} / {%page%} / {%q%} 占位符
+     *   page         路由参数 page 标识（Route 分发依据）
+     *   label        后台「伪静态设置」表单里显示的名字
+     *   placeholders 后台表单的占位符提示（可留空）
+     *
+     * 核心要新增一个页面路由时，改这里 + buildRouteParams() + parseDynamic()
+     * 三处即可（后两处是参数组装逻辑，无法表格化，已在各自注释里标注）。
+     *
+     * 注：插件路由不写在这里。插件写在自己目录的 include.php 里（rewrite_routes 过滤器），
+     * 停用即消失，核心不需要为任何插件兜底。
+     */
+    private const CORE_ROUTES = [
+        'home' => [
+            'format'       => '/',
+            'page'         => 'home',
+            'label'        => '首页',
+            'placeholders' => '',
+        ],
+        'category' => [
+            'format'       => 'category/{%slug%}/',
+            'page'         => 'category',
+            'label'        => '分类页',
+            'placeholders' => '{%slug%} = 分类识别名',
+        ],
+        'category_page' => [
+            'format'       => 'category/{%slug%}/page-{%page%}/',
+            'page'         => 'category',
+            'label'        => '分类分页',
+            'placeholders' => '{%slug%} = 分类识别名, {%page%} = 页码',
+        ],
+        'site' => [
+            'format'       => 'site/{%id%}/',
+            'page'         => 'site',
+            'label'        => '站点详情页',
+            'placeholders' => '{%id%} = 站点ID',
+        ],
+        'search' => [
+            'format'       => 'search/',
+            'page'         => 'search',
+            'label'        => '搜索页',
+            'placeholders' => '',
+        ],
+        // submit（提交收录页）原由 plugins/submit 注册，2026-09-20 收归核心自带功能：
+        // 配置项在后台「基础设置 → 收录设置」，插件停用/删除后路由依然生效
+        'submit' => [
+            'format'       => 'submit/',
+            'page'         => 'submit',
+            'label'        => '提交收录页',
+            'placeholders' => '',
+        ],
     ];
 
-    /** 获取配置 */
+    /** 核心路由 key 列表（由总表派生，插件不允许覆盖这些 key） */
+    private static function coreKeys(): array
+    {
+        return array_keys(self::CORE_ROUTES);
+    }
+
+    /** 某个核心路由的默认 URL 格式（总表里没有就退回首页格式） */
+    private static function defaultFormat(string $key): string
+    {
+        return self::CORE_ROUTES[$key]['format'] ?? '/';
+    }
+
+    /**
+     * 核心自带路由表（只读副本，供调试与文档核对用）
+     * 插件想知道「哪些 key 不能占用」可以读它；修改它不会影响核心行为。
+     */
+    public static function getCoreRoutes(): array
+    {
+        return self::CORE_ROUTES;
+    }
+
+    /** 插件注册路由缓存 [key => ['format','page','label','placeholders']] */
+    private static ?array $pluginRoutes = null;
+
+    /** 收集插件路由期间的防递归标记 */
+    private static bool $collectingPluginRoutes = false;
+
+    /**
+     * 收集插件注册的路由（rewrite_routes 过滤器，结果缓存）
+     * 仅启用插件的 include.php 会被 Plugin::init() 加载，
+     * 因此停用插件的路由自动从解析/生成/后台表单中消失。
+     */
+    public static function getPluginRoutes(): array
+    {
+        if (self::$pluginRoutes !== null) {
+            return self::$pluginRoutes;
+        }
+        if (self::$collectingPluginRoutes || !class_exists('Plugin')) {
+            return [];
+        }
+        self::$collectingPluginRoutes = true;
+        $routes = Plugin::filter('rewrite_routes', []);
+        self::$collectingPluginRoutes = false;
+
+        $valid = [];
+        if (is_array($routes)) {
+            foreach ($routes as $key => $r) {
+                if (!is_array($r) || empty($r['format']) || empty($r['page'])) {
+                    continue;
+                }
+                $key = preg_replace('/[^a-zA-Z0-9_\-]/', '', (string)$key);
+                // 不允许覆盖核心固定路由 key；不允许空格式（会劫持首页）
+                if ($key === '' || in_array($key, self::coreKeys(), true)
+                    || trim((string)$r['format'], '/') === '') {
+                    continue;
+                }
+                $page = preg_replace('/[^a-zA-Z0-9_\-]/', '', (string)$r['page']);
+                if ($page === '') {
+                    continue;
+                }
+                $valid[$key] = [
+                    'format'       => substr((string)$r['format'], 0, 200),
+                    'page'         => $page,
+                    'label'        => (string)($r['label'] ?? $key),
+                    'placeholders' => (string)($r['placeholders'] ?? ''),
+                    'group'        => (string)($r['group'] ?? ''),
+                ];
+            }
+        }
+        self::$pluginRoutes = $valid;
+        return $valid;
+    }
+
+    /** 获取配置（核心固定路由 + 已启用插件注册路由 + 后台保存的格式覆盖） */
     public static function getConfig(): array
     {
         $cfg = ['mode' => 'dynamic'];
-        foreach (self::$defaults as $key => $def) {
-            $cfg[$key] = $def;
+        foreach (self::CORE_ROUTES as $key => $r) {
+            $cfg[$key] = $r['format'];
+        }
+        foreach (self::getPluginRoutes() as $key => $r) {
+            $cfg[$key] = $r['format'];
         }
 
         $settings = new SettingsModel();
@@ -31,7 +168,10 @@ class Rewrite
         if (in_array($mode, ['dynamic', 'rewrite', 'index'], true)) {
             $cfg['mode'] = $mode;
         }
-        foreach (array_keys(self::$defaults) as $key) {
+        foreach (array_keys($cfg) as $key) {
+            if ($key === 'mode') {
+                continue;
+            }
             $val = $settings->get('url_format_' . $key);
             if ($val) {
                 $cfg[$key] = $val;
@@ -40,12 +180,13 @@ class Rewrite
         return $cfg;
     }
 
-    /** 保存配置 */
+    /** 保存配置（仅保存当前活跃路由的格式项，插件停用后其历史设置保留待恢复） */
     public static function saveConfig(array $data): void
     {
         $settings = new SettingsModel();
         $settings->set('rewrite_mode', $data['mode'] ?? 'dynamic');
-        foreach (array_keys(self::$defaults) as $key) {
+        $keys = array_merge(self::coreKeys(), array_keys(self::getPluginRoutes()));
+        foreach ($keys as $key) {
             if (isset($data[$key])) {
                 $settings->set('url_format_' . $key, $data[$key]);
             }
@@ -136,22 +277,41 @@ class Rewrite
                 ];
             case 'submit':
                 return ['page' => 'submit'];
-            case 'wormhole':
-                return ['page' => 'wormhole'];
-            case 'articles':
-                return [
-                    'page'  => 'article_list',
-                    'apage' => max(1, Security::int($_GET['page'] ?? 1)),
-                ];
-            case 'article':
-                $aid = Security::int($_GET['id'] ?? 0);
-                if ($aid <= 0) {
-                    return null;
-                }
-                return ['page' => 'article', 'id' => $aid];
             default:
+                // 动态模式下 ?route={路由key} 或 ?route={page名} 访问
+                // 查表顺序：插件注册路由 → 核心总表（核心漏写 switch case 时的兜底）
+                $routeKey = (string)$route;
+                foreach (self::getPluginRoutes() as $key => $r) {
+                    if ($routeKey === $key || $routeKey === $r['page']) {
+                        return self::buildGetParams($r['format'], $r['page']);
+                    }
+                }
+                foreach (self::CORE_ROUTES as $key => $r) {
+                    if ($routeKey === $key || $routeKey === $r['page']) {
+                        return self::buildGetParams($r['format'], $r['page']);
+                    }
+                }
                 return null;
         }
+    }
+
+    /**
+     * 动态模式下按 URL 格式的占位符从 $_GET 组装参数
+     * {%page%} 特殊处理：页码改以 cpage 交付，避免把路由标识 page 覆盖成数字
+     */
+    private static function buildGetParams(string $format, string $page): array
+    {
+        $params = ['page' => $page];
+        if (preg_match_all('/\{%([a-zA-Z]+)%\}/', $format, $pm)) {
+            foreach ($pm[1] as $ph) {
+                if ($ph === 'page') {
+                    $params['cpage'] = max(1, Security::int($_GET[$ph] ?? 1));
+                } else {
+                    $params[$ph] = $_GET[$ph] ?? '';
+                }
+            }
+        }
+        return $params;
     }
 
     /** 伪静态 / index.php 模式：从 PATH 解析 */
@@ -175,70 +335,116 @@ class Rewrite
             return ['page' => 'sitemap', 'shard' => (int)$m[1]];
         }
 
-        // === 步骤1：硬匹配固定路径（无变量），最高优先级 ===
-        $fixedPaths = [
-            'submit'       => $config['submit'] ?? self::$defaults['submit'],
-            'search'       => $config['search'] ?? self::$defaults['search'],
-            'wormhole'     => $config['wormhole'] ?? self::$defaults['wormhole'],
-            'article_list' => $config['article_list'] ?? self::$defaults['article_list'],
-        ];
-        foreach ($fixedPaths as $type => $fmt) {
-            $re = self::fmtToRegex($fmt);
-            if (preg_match($re, $path, $m)) {
-                if ($type === 'search') {
-                    return [
-                        'page'  => 'search',
-                        'q'     => Security::cleanString($_GET['q'] ?? '', 100),
-                        'cpage' => max(1, Security::int($_GET['page'] ?? 1)),
-                    ];
-                }
-                if ($type === 'submit') {
-                    return ['page' => 'submit'];
-                }
-                if ($type === 'wormhole') {
-                    return ['page' => 'wormhole'];
-                }
-                if ($type === 'article_list') {
-                    return [
-                        'page'  => 'article_list',
-                        'apage' => max(1, Security::int($_GET['page'] ?? 1)),
-                    ];
+        // === 步骤1：固定路径（无变量占位符，核心 + 已启用插件注册），最高优先级 ===
+        $fixed = [];
+        foreach ($config as $type => $fmt) {
+            if ($type === 'mode' || $type === 'home' || !is_string($fmt)) {
+                continue;
+            }
+            if (strpos($fmt, '{%') === false) {
+                $fixed[$type] = $fmt;
+            }
+        }
+        // 长格式优先，避免短格式误吞长格式
+        uasort($fixed, function ($a, $b) { return strlen($b) - strlen($a); });
+        foreach ($fixed as $type => $fmt) {
+            if (preg_match(self::fmtToRegex($fmt), $path, $m)) {
+                $route = self::buildRouteParams($type, $m);
+                if ($route !== null) {
+                    return $route;
                 }
             }
         }
 
         // === 步骤2：带变量的路径，按长度降序（分页 > 单页） ===
-        $rules = [
-            'category_page' => $config['category_page'] ?? self::$defaults['category_page'],
-            'category'      => $config['category']      ?? self::$defaults['category'],
-            'site'          => $config['site']          ?? self::$defaults['site'],
-            'article'       => $config['article']       ?? self::$defaults['article'],
-        ];
-        uasort($rules, function($a, $b) { return strlen($b) - strlen($a); });
+        $rules = [];
+        foreach ($config as $type => $fmt) {
+            if ($type === 'mode' || $type === 'home' || !is_string($fmt)) {
+                continue;
+            }
+            if (strpos($fmt, '{%') !== false) {
+                $rules[$type] = $fmt;
+            }
+        }
+        uasort($rules, function ($a, $b) { return strlen($b) - strlen($a); });
 
         foreach ($rules as $type => $fmt) {
-            $re = self::fmtToRegex($fmt);
-            if (preg_match($re, $path, $m)) {
-                $params = [];
-                foreach ($m as $k => $v) {
-                    if (is_string($k)) {
-                        $params[$k] = $v;
-                    }
+            if (preg_match(self::fmtToRegex($fmt), $path, $m)) {
+                $route = self::buildRouteParams($type, $m);
+                if ($route !== null) {
+                    return $route;
                 }
-                if ($type === 'category' || $type === 'category_page') {
-                    $params['sort'] = Security::enum($_GET['sort'] ?? 'newest', ['br', 'newest', 'views', 'clicks', 'time'], 'newest');
-                }
-                if ($type === 'category_page') {
-                    $params['cpage'] = (int)($params['page'] ?? 1);
-                    unset($params['page']);
-                }
-                return array_merge(['page' => str_replace('_page', '', $type)], $params);
             }
         }
 
         // 首页
         if ($path === '' || $path === '/') {
             return ['page' => 'home'];
+        }
+        return null;
+    }
+
+    /**
+     * 匹配成功后按路由类型组装路由参数
+     * 核心页面维持原有语义；插件注册路由返回插件声明的 page + 命名占位符参数
+     *
+     * 维护提示：核心新增路由时这里要加对应 case（参数怎么取值无法用表格表达）。
+     * 万一漏了，方法末尾还有一层「按 CORE_ROUTES 兜底」，至少不会 404，
+     * 只是拿不到清洗过的参数 —— 所以漏改不会致命，但还是要改。
+     */
+    private static function buildRouteParams(string $type, array $m): ?array
+    {
+        $params = [];
+        foreach ($m as $k => $v) {
+            if (is_string($k)) {
+                $params[$k] = $v;
+            }
+        }
+        switch ($type) {
+            case 'home':
+                return ['page' => 'home'];
+            case 'submit':
+                return ['page' => 'submit'];
+            case 'search':
+                return [
+                    'page'  => 'search',
+                    'q'     => Security::cleanString($params['q'] ?? ($_GET['q'] ?? ''), 100),
+                    'cpage' => max(1, Security::int($_GET['page'] ?? ($params['page'] ?? 1))),
+                ];
+            case 'site':
+                return ['page' => 'site', 'id' => $params['id'] ?? 0];
+            case 'category':
+            case 'category_page':
+                $params['sort'] = Security::enum($_GET['sort'] ?? 'newest', ['br', 'newest', 'views', 'clicks', 'time'], 'newest');
+                if ($type === 'category_page') {
+                    $params['cpage'] = (int)($params['page'] ?? 1);
+                    unset($params['page']);
+                }
+                return array_merge(['page' => 'category'], $params);
+        }
+        // 插件注册路由：page 为插件声明值，占位符捕获参数一并透传。
+        // 注意 {%page%}：它是唯一会和「路由标识 page」同名的占位符。以前直接 array_merge，
+        // 捕获到的页码会把 page 覆盖成数字，插件页面直接丢失路由标识（/myplugin/page-3/
+        // 解出 {"page":"3"} 而不是 {"page":"myplugin_list"}）。
+        // 这里沿用核心自己的办法 —— 页码让位，改以 cpage 交给插件（与分类分页同约定）。
+        $pluginRoutes = self::getPluginRoutes();
+        if (isset($pluginRoutes[$type])) {
+            if (array_key_exists('page', $params)) {
+                $params['cpage'] = max(1, Security::int($params['page']));
+                unset($params['page']);
+            }
+            $params['page'] = $pluginRoutes[$type]['page'];
+            return $params;
+        }
+        // 兜底：核心路由表里登记过、但上面没写 case 的（新增路由时漏改这里的情况）
+        // 至少保证页面能被正确分发，不会因为漏改直接 404。
+        if (isset(self::CORE_ROUTES[$type])) {
+            if (array_key_exists('page', $params)) {
+                $params['cpage'] = max(1, Security::int($params['page']));
+                unset($params['page']);
+            }
+            $params['page'] = self::CORE_ROUTES[$type]['page'];
+            return $params;
         }
         return null;
     }
@@ -297,11 +503,7 @@ class Rewrite
     /** 动态模式 URL */
     private static function buildDynamicUrl(string $type, array $params): string
     {
-        // article_list → route=articles, article → route=article
         $route = str_replace('_page', '', $type);
-        if ($route === 'article_list') {
-            $route = 'articles';
-        }
         $query = ['route' => $route];
         foreach ($params as $k => $v) {
             if ($k === 'page') {
@@ -316,7 +518,7 @@ class Rewrite
     /** 伪静态 / index.php 模式 URL */
     private static function buildRewriteUrl(string $type, array $params, array $config): string
     {
-        $fmt = $config[$type] ?? self::$defaults[$type] ?? '/';
+        $fmt = $config[$type] ?? self::defaultFormat($type);
         $url = $fmt;
         $queryParams = [];
         foreach ($params as $k => $v) {
@@ -331,11 +533,14 @@ class Rewrite
         $url = preg_replace('/{%[^%]+%}/', '', $url);
         // 移除连续斜杠
         $url = preg_replace('#/+#', '/', $url);
-        // 只有分页和排序参数才追加为查询字符串（伪静态下 slug 等不应作为查询参数）
+        // 核心路由：只有分页和排序参数才追加为查询字符串（伪静态下 slug 等不应作为查询参数）
+        // 插件注册路由：额外参数全部透传（tab/err/ok/redirect 等 是插件页面的功能参数）
+        $pluginRoutes = self::getPluginRoutes();
+        $isPluginRoute = isset($pluginRoutes[$type]);
         $allowedQuery = [];
-        foreach (['page', 'sort'] as $qk) {
-            if (isset($queryParams[$qk])) {
-                $allowedQuery[$qk] = $queryParams[$qk];
+        foreach ($queryParams as $qk => $qv) {
+            if ($isPluginRoute || in_array($qk, ['page', 'sort'], true)) {
+                $allowedQuery[$qk] = $qv;
             }
         }
         if (!empty($allowedQuery)) {
@@ -422,20 +627,30 @@ class Rewrite
         return $rules;
     }
 
-    /** 获取所有 URL 格式项（用于后台表单） */
+    /**
+     * 获取所有 URL 格式项（用于后台表单）
+     * 核心固定路由 + 已启用插件注册的路由（插件停用后对应输入框自动隐藏）
+     */
     public static function getUrlItems(): array
     {
-        return [
-            'home'          => ['label' => '首页',            'placeholders' => ''],
-            'category'      => ['label' => '分类页',          'placeholders' => '{%slug%} = 分类识别名'],
-            'category_page' => ['label' => '分类分页',        'placeholders' => '{%slug%} = 分类识别名, {%page%} = 页码'],
-            'site'          => ['label' => '站点详情页',      'placeholders' => '{%slug%} = 分类识别名, {%id%} = 站点ID'],
-            'search'        => ['label' => '搜索页',          'placeholders' => ''],
-            'submit'        => ['label' => '提交收录页',      'placeholders' => ''],
-            'wormhole'      => ['label' => '虫洞联盟页',      'placeholders' => ''],
-            'article_list'  => ['label' => '文章列表页',      'placeholders' => ''],
-            'article'       => ['label' => '文章详情页',      'placeholders' => '{%id%} = 文章ID'],
-        ];
+        // 核心项全部由 CORE_ROUTES 总表派生，新增核心路由不必再动这里
+        $items = [];
+        foreach (self::CORE_ROUTES as $key => $r) {
+            $items[$key] = [
+                'label'        => $r['label'],
+                'placeholders' => $r['placeholders'],
+                'default'      => $r['format'],
+            ];
+        }
+        foreach (self::getPluginRoutes() as $key => $r) {
+            $items[$key] = [
+                'label'        => $r['label'],
+                'placeholders' => $r['placeholders'],
+                'default'      => $r['format'],
+                'plugin'       => true,
+            ];
+        }
+        return $items;
     }
 
     /** 保存 .htaccess 到项目根目录 */

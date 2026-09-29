@@ -1,0 +1,16 @@
+{
+    "name": "multiuser",
+    "title": "多用户系统（会员全家桶）",
+    "version": "1.9.0",
+    "author": "懒人导航",
+    "description": "懒人导航多用户系统，自带会员全家桶（会员等级体系：等级定价 / 权限矩阵 / 认领计费；另含纯展示的积分等级称号）",
+    "main_file": "include.php",
+    "schema_file": "schema.php",
+    "hooks": ["after_header", "after_content", "site_submitted", "site_submit_allow", "admin_sidebar", "log_channels",
+              "mu_center_tabs", "mu_center_overview", "mu_center_after_sites", "mu_profile_sections",
+              "mu_render_page_{action}", "mu_handle_post_{action}", "mu_account_menu", "mu_user_badges",
+              "mu_user_can", "mu_send_code", "mu_admin_sections", "mu_admin_user_table_head",
+              "mu_admin_user_table_row", "mu_admin_user_row_actions", "mu_admin_action_{action}"],
+    "tables": ["multiuser_users", "multiuser_user_meta", "multiuser_points_log", "multiuser_coin_log", "multiuser_checkin", "multiuser_follow", "multiuser_friend", "multiuser_favorite", "multiuser_site_claim", "multiuser_verify_code", "multiuser_pay_order", "multiuser_vip_tier", "multiuser_level_title"],
+    "builtin": false
+}

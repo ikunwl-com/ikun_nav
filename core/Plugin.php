@@ -7,9 +7,12 @@
  *   plugins/
  *     {plugin_name}/
  *       plugin.json    元数据
- *       include.php    主文件（函数+前台钩子，仅启用时加载）
- *       main.php       设置面板（后台设置Tab，仅启用时加载，可选）
+ *       include.php    主文件（函数+钩子注册，仅启用时加载）
+ *       admin.php      后台管理页（设置+管理一体化，/admin/plugin.php?p=插件名 分发）
  *       schema.php     数据库声明（表、字段、默认配置，仅启用/卸载时加载，可选）
+ *
+ * 统一约定（内置插件）：插件设置与管理全部放在 admin.php；
+ * config_file/main.php（设置 Tab 嵌入基础设置页）为旧式机制，仅用于兼容第三方插件，内置插件不再使用。
  *
  * 插件启用状态存储在 settings 表，key = plugin_{name}_enabled
  * 插件自定义配置存储在 settings 表，key = plugin_{name}_{config_key}
@@ -48,8 +51,8 @@ class Plugin
     /**
      * 初始化插件系统：扫描并加载所有插件
      * 规则：
-     *   - include.php（函数+前台钩子）仅在插件启用时加载
-     *   - main.php（设置面板）仅在插件启用时加载
+     *   - include.php（主文件：函数/类定义+钩子注册）仅在插件启用时加载
+     *   - config_file（旧式设置 Tab 面板，如 main.php）仅在插件启用时加载（内置插件不再使用）
      *   - 未启用插件完全不加载，不注册任何钩子
      * 应在应用引导阶段调用一次
      */
@@ -79,7 +82,7 @@ class Plugin
                 }
             }
 
-            // 2. 加载设置面板 main.php（注册后台设置 Tab 钩子）
+            // 2. 加载设置面板 config_file（旧式设置 Tab，如 main.php；内置插件已统一走 admin.php，不再使用）
             if (!empty($info['config_file'])) {
                 $configFile = self::$baseDir . '/' . $name . '/' . $info['config_file'];
                 if (file_exists($configFile)) {
@@ -186,9 +189,24 @@ class Plugin
     /**
      * 设置插件启用状态
      * 启用时会自动执行 ensureSchema（建表、加字段、写默认配置）
+     *
+     * 停用时会顺带把「该插件提供的模块类型」对应的模块自动停用（保留记录与配置）：
+     * 否则插件一停，这些类型就注册不出来，模块会变成列表里还在、前台却渲染不出的幽灵。
      */
     public static function setEnabled(string $name, bool $enabled): void
     {
+        // 必须在写回启用状态「之前」处理 —— 本请求的 Plugin::init() 是在插件还启用
+        // 的时候跑的，此时它的 module_types 过滤器仍注册着，才问得出它贡献了哪些类型。
+        if (!$enabled && class_exists('ModuleModel')) {
+            try {
+                ModuleModel::disableByPlugin($name);
+            } catch (Throwable $e) {
+                if (class_exists('Logger')) {
+                    Logger::log('plugin_error', "停用插件时清理其模块失败 plugin={$name} - " . $e->getMessage());
+                }
+            }
+        }
+
         $settings = new SettingsModel();
         $settings->set('plugin_' . $name . '_enabled', $enabled ? '1' : '0');
 
@@ -200,23 +218,24 @@ class Plugin
 
     /**
      * 加载插件的 schema.php 声明
-     * @return array ['tables' => [], 'columns' => [], 'config' => []]
+     * @return array ['tables' => [], 'columns' => [], 'indexes' => [], 'config' => []]
      */
     public static function loadSchema(string $name): array
     {
         $schemaFile = self::$baseDir . '/' . $name . '/schema.php';
         if (!file_exists($schemaFile)) {
-            return ['tables' => [], 'columns' => [], 'config' => []];
+            return ['tables' => [], 'columns' => [], 'indexes' => [], 'config' => []];
         }
 
         $schema = @include $schemaFile;
         if (!is_array($schema)) {
-            return ['tables' => [], 'columns' => [], 'config' => []];
+            return ['tables' => [], 'columns' => [], 'indexes' => [], 'config' => []];
         }
 
         return [
             'tables'  => $schema['tables']  ?? [],
             'columns' => $schema['columns'] ?? [],
+            'indexes' => $schema['indexes'] ?? [],
             'config'  => $schema['config']  ?? [],
         ];
     }
@@ -225,7 +244,8 @@ class Plugin
      * 确保插件的数据库结构已就绪：
      * 1. 创建声明的独立表（CREATE TABLE IF NOT EXISTS）
      * 2. 向已有表添加声明的字段（ALTER TABLE ADD COLUMN，跳过已存在的）
-     * 3. 写入默认配置项（仅当配置项不存在时写入）
+     * 3. 补建声明的索引（CREATE INDEX，跳过已存在的；列不存在则跳过）
+     * 4. 写入默认配置项（仅当配置项不存在时写入）
      */
     public static function ensureSchema(string $name): void
     {
@@ -284,7 +304,13 @@ class Plugin
             }
         }
 
-        // 3. 写入默认配置（仅当配置项不存在时）
+        // 3. 补建插件声明的索引
+        //    插件往已有表加字段时往往也需要索引（否则查询全表扫）。以前没有这条能力，
+        //    插件只能把字段和索引一起塞进核心 schema —— 那就等于核心认识插件了。
+        //    现在由插件自己声明，随插件一起增删。
+        self::createSchemaIndexes($schema['indexes'], $name);
+
+        // 4. 写入默认配置（仅当配置项不存在时）
         $settings = new SettingsModel();
         foreach ($schema['config'] as $key => $value) {
             try {
@@ -298,6 +324,77 @@ class Plugin
             } catch (Throwable $e) {
                 if (class_exists('Logger')) {
                     Logger::log('plugin_error', "插件启用写配置失败: {$name} key={$key} - " . $e->getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * 按插件 schema 的 indexes 声明补建索引（幂等）
+     *
+     * @param array  $indexes [['table' => 'sites', 'name' => 'idx_x', 'columns' => ['a','b']], ...]
+     * @param string $name    插件名（仅用于日志）
+     */
+    private static function createSchemaIndexes(array $indexes, string $name): void
+    {
+        foreach ($indexes as $idx) {
+            $table   = (string)($idx['table'] ?? '');
+            $idxName = (string)($idx['name'] ?? '');
+            $cols    = $idx['columns'] ?? [];
+            if ($table === '' || $idxName === '' || empty($cols) || !is_array($cols)) {
+                continue;
+            }
+            $fullTable = Database::table($table);
+            try {
+                $exists = Database::queryOne(
+                    "SELECT 1 FROM information_schema.statistics
+                     WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?",
+                    [$fullTable, $idxName]
+                );
+                if ($exists) {
+                    continue;
+                }
+                $colList = implode('`,`', array_map('strval', $cols));
+                Database::execute("ALTER TABLE `{$fullTable}` ADD INDEX `{$idxName}` (`{$colList}`)");
+                if (class_exists('Logger')) {
+                    Logger::log('plugin_info', "插件启用自动建索引: {$name} table={$table} index={$idxName}");
+                }
+            } catch (Throwable $e) {
+                if (class_exists('Logger')) {
+                    Logger::log('plugin_error', "插件启用建索引失败: {$name} table={$table} index={$idxName} - " . $e->getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * 删除插件声明的索引（卸载时调用，与 createSchemaIndexes 配对）
+     */
+    private static function dropSchemaIndexes(array $indexes, string $name): void
+    {
+        foreach ($indexes as $idx) {
+            $table   = (string)($idx['table'] ?? '');
+            $idxName = (string)($idx['name'] ?? '');
+            if ($table === '' || $idxName === '') {
+                continue;
+            }
+            $fullTable = Database::table($table);
+            try {
+                $exists = Database::queryOne(
+                    "SELECT 1 FROM information_schema.statistics
+                     WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?",
+                    [$fullTable, $idxName]
+                );
+                if (!$exists) {
+                    continue;
+                }
+                Database::execute("ALTER TABLE `{$fullTable}` DROP INDEX `{$idxName}`");
+                if (class_exists('Logger')) {
+                    Logger::log('plugin_info', "卸载插件删除索引: {$name} table={$table} index={$idxName}");
+                }
+            } catch (Throwable $e) {
+                if (class_exists('Logger')) {
+                    Logger::log('plugin_error', "卸载删索引失败: {$name} table={$table} index={$idxName} - " . $e->getMessage());
                 }
             }
         }
@@ -347,15 +444,15 @@ class Plugin
      * 卸载插件：停用 + 删除插件自建表 + 删除插件添加的字段 + 清除插件配置
      * 与 setEnabled(false) 的区别：停用只改状态保留数据，卸载彻底清除
      *
-     * 共享表处理：如果某张表被多个插件声明（如 blacklist 被 wormhole 和 auto-link 共享），
+     * 共享表处理：如果某张表被多个插件声明（如 A、B 两个第三方插件声明了同一张表），
      * 仅当所有声明该表的插件都已卸载时才删表。
      *
      * @param string $name 插件名
-     * @return array ['success' => bool, 'dropped_tables' => string[], 'dropped_columns' => string[], 'cleared_keys' => int]
+     * @return array ['success' => bool, 'dropped_tables' => string[], 'dropped_columns' => string[], 'cleared_keys' => int, 'deleted_dir' => bool]
      */
     public static function uninstall(string $name): array
     {
-        $result = ['success' => false, 'dropped_tables' => [], 'dropped_columns' => [], 'cleared_keys' => 0];
+        $result = ['success' => false, 'dropped_tables' => [], 'dropped_columns' => [], 'cleared_keys' => 0, 'deleted_dir' => false];
         $info = self::getInfo($name);
         if ($info === null) {
             return $result;
@@ -399,7 +496,12 @@ class Plugin
             }
         }
 
-        // 3. 删除插件添加到已有表的字段
+        // 3. 删除插件声明的索引（必须在删字段之前：索引依赖这些列）
+        self::dropSchemaIndexes($schema['indexes'], $name);
+
+        // 4. 删除插件添加到已有表的字段
+        //    ⚠ 这一步会真的删除数据和列：卸载 = 彻底清理，不可撤销。
+        //    启用前的参数校验 + $requireConfirm 只是防误点，这里不做暗示安全的承诺。
         foreach ($schema['columns'] as $targetTable => $columns) {
             $fullTable = Database::table($targetTable);
             foreach ($columns as $columnName => $columnDef) {
@@ -421,7 +523,7 @@ class Plugin
             }
         }
 
-        // 4. 清除该插件的所有配置项（plugin_{name}_* 通配删除 + schema.php 中声明的配置）
+        // 5. 清除该插件的所有配置项（plugin_{name}_* 通配删除 + schema.php 中声明的配置）
         try {
             $settings = new SettingsModel();
             $settingsTbl = Database::table('settings');
@@ -457,11 +559,82 @@ class Plugin
         self::clearCache();
         $result['success'] = true;
 
+        // 5. 删除插件目录（含全部文件）—— 「卸载」与「停用」的核心区别
+        //    v1.9 起按站长要求：卸载 = 删插件文件 + 删数据表/字段 + 清配置，一步到底。
+        $dirRemoved = self::removePluginDir($name);
+        $result['deleted_dir'] = $dirRemoved;
+        self::clearCache();
+
         if (class_exists('Logger')) {
-            Logger::log('plugin_uninstall', "卸载插件 {$name}，删表 " . implode(',', $result['dropped_tables']) . "，删字段 " . implode(',', $result['dropped_columns']) . "，清配置 {$result['cleared_keys']} 项");
+            Logger::log('plugin_uninstall', "卸载插件 {$name}，删表 " . implode(',', $result['dropped_tables'])
+                . "，删字段 " . implode(',', $result['dropped_columns'])
+                . "，清配置 {$result['cleared_keys']} 项"
+                . ($dirRemoved ? '，已删除插件目录' : '，插件目录删除失败或不存在'));
         }
 
         return $result;
+    }
+
+    /**
+     * 删除插件目录（递归，含所有文件与子目录）
+     *
+     * 安全约束（任何一条不满足就拒绝删除，只记日志）：
+     *   1. 插件名必须是 [a-z0-9-_.] 组成的单段目录名（挡掉 ../ 之类的穿越）；
+     *   2. 目录的真实路径必须**位于 plugins/ 之内**（realpath 之后再做前缀比对，避免符号链接逃逸）；
+     *   3. 目录里必须有 plugin.json（确认删的确实是插件，不是被误指到的别的目录）。
+     *
+     * @return bool 是否真的删掉了
+     */
+    private static function removePluginDir(string $name): bool
+    {
+        if ($name === '' || !preg_match('/^[a-zA-Z0-9._-]+$/', $name) || strpos($name, '..') !== false) {
+            if (class_exists('Logger')) {
+                Logger::log('plugin_error', "卸载拒绝删除目录：插件名非法 name={$name}");
+            }
+            return false;
+        }
+        $dir = self::$baseDir . '/' . $name;
+        if (!is_dir($dir)) {
+            return false;
+        }
+        $realDir  = realpath($dir);
+        $realBase = realpath(self::$baseDir);
+        if ($realDir === false || $realBase === false
+            || strpos($realDir . DIRECTORY_SEPARATOR, $realBase . DIRECTORY_SEPARATOR) !== 0
+            || !is_file($realDir . '/plugin.json')) {
+            if (class_exists('Logger')) {
+                Logger::log('plugin_error', "卸载拒绝删除目录：路径校验未通过 dir={$dir}");
+            }
+            return false;
+        }
+        return self::removeDirRecursive($realDir);
+    }
+
+    /** 递归删除目录（不跟随符号链接，逐项删除） */
+    private static function removeDirRecursive(string $dir): bool
+    {
+        if (!is_dir($dir)) {
+            return false;
+        }
+        $ok = true;
+        $items = @scandir($dir);
+        if ($items === false) {
+            return false;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $path = $dir . DIRECTORY_SEPARATOR . $item;
+            if (is_link($path)) {
+                $ok = @unlink($path) && $ok;          // 符号链接只删链接本身
+            } elseif (is_dir($path)) {
+                $ok = self::removeDirRecursive($path) && $ok;
+            } else {
+                $ok = @unlink($path) && $ok;
+            }
+        }
+        return @rmdir($dir) && $ok;
     }
 
     /**

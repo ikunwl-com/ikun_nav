@@ -46,7 +46,14 @@
                 },
                 body: JSON.stringify({site_id: siteId, url: url})
             })
-            .then(function(res) { return res.json(); })
+            .then(function(res) {
+                var ct = res.headers.get('content-type') || '';
+                if (ct.indexOf('json') === -1) {
+                    // 服务端返回了 HTML（多为 PHP parse error / fatal），当网络错误报会误导排查
+                    throw new TypeError('non-json');
+                }
+                return res.json();
+            })
             .then(function(data) {
                 if (data.success) {
                     alert('数据更新成功！');
@@ -57,11 +64,21 @@
                     btnUpdateMeta.innerHTML = originalText;
                 }
             })
-            .catch(function() {
-                alert('网络错误，请重试');
+            .catch(function(err) {
+                alert(err && err.message === 'non-json'
+                    ? '更新失败：服务端返回异常（接口输出非 JSON，多为 PHP 报错），请检查服务器错误日志'
+                    : '网络错误，请重试');
                 btnUpdateMeta.disabled = false;
                 btnUpdateMeta.innerHTML = originalText;
             });
+        });
+    }
+
+    // 分享按钮 - 复制“标题 + 链接”到剪贴板
+    var btnShare = document.getElementById('btnShareSite');
+    if (btnShare) {
+        btnShare.addEventListener('click', function() {
+            copyShare(this.dataset.shareTitle || '', window.location.href);
         });
     }
 
@@ -81,7 +98,13 @@
                 method: 'POST',
                 body: formData
             })
-            .then(function(res) { return res.json(); })
+            .then(function(res) {
+                var ct = res.headers.get('content-type') || '';
+                if (ct.indexOf('json') === -1) {
+                    throw new TypeError('non-json');
+                }
+                return res.json();
+            })
             .then(function(data) {
                 if (data.code === 0) {
                     updateRatingDisplay(data.data.avg_rating, data.data.total_ratings);
@@ -90,7 +113,7 @@
                 }
             })
             .catch(function() {
-                alert('网络错误，请重试');
+                alert('评分失败：服务端或网络异常，请稍后重试');
             });
         });
 
@@ -336,4 +359,42 @@ function submitFeedback() {
             btn.innerHTML = '<i class="ti ti-send"></i> 提交反馈';
         }
     });
+}
+
+/**
+ * 复制分享文本（标题 + 链接），带旧浏览器降级
+ * 被站点详情页 / 文章详情页的分享按钮共用
+ */
+function copyShare(title, url) {
+    var link = url || window.location.href;
+    var hasTitle = !!(title && title.trim());
+    var text = hasTitle ? title.trim() + '\n' + link : link;
+
+    function done(success) {
+        if (success) {
+            alert(hasTitle ? '已复制标题和链接，可粘贴分享给好友' : '链接已复制到剪贴板');
+        } else {
+            alert('复制失败，请手动复制');
+        }
+    }
+
+    function legacyCopy() {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        done(ok);
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function() { done(true); }, legacyCopy);
+    } else {
+        legacyCopy();
+    }
 }

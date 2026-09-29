@@ -15,6 +15,9 @@ class Theme
     /** 当前渲染的模板变量（供 partial 继承） */
     private static array $currentVars = [];
 
+    /** 最近一次切换主题时的模块导入结果（供后台提示用），未发生导入时为 null */
+    private static ?array $lastModuleImport = null;
+
     /** 获取当前主题名 */
     public static function current(): string
     {
@@ -29,7 +32,7 @@ class Theme
         return self::$currentTheme;
     }
 
-    /** 设置当前主题 */
+    /** 设置当前主题（切换成功后自动导入主题自带的模块声明，见 modules.json） */
     public static function set(string $name): bool
     {
         if (!self::exists($name)) {
@@ -38,7 +41,24 @@ class Theme
         $settings = new SettingsModel();
         $settings->set('current_theme', $name);
         self::$currentTheme = $name;
+
+        // 主题自带的默认模块（templates/{主题}/modules.json）在切换时自动导入，
+        // 已存在的 ident 不会被覆盖，站长手工调整过的模块不会被主题覆盖掉。
+        if (class_exists('ModuleModel')) {
+            try {
+                $result = ModuleModel::importFromTheme($name);
+                self::$lastModuleImport = $result;
+            } catch (Throwable $e) {
+                self::$lastModuleImport = ['imported' => 0, 'skipped' => 0, 'total' => 0, 'errors' => [$e->getMessage()]];
+            }
+        }
         return true;
+    }
+
+    /** 获取最近一次主题切换的模块导入结果 */
+    public static function lastModuleImport(): ?array
+    {
+        return self::$lastModuleImport;
     }
 
     /** 扫描所有可用主题 */
@@ -128,6 +148,70 @@ class Theme
         self::$currentVars = $vars;
 
         // 将数据变量注入模板作用域
+        extract($vars, EXTR_SKIP);
+        require $path;
+    }
+
+    /**
+     * 渲染插件自带的模板（插件不用再把模板塞进主题目录）
+     *
+     * 查找顺序（先主题后插件，站长永远能覆写作者的默认外观）：
+     *   1. templates/{当前主题}/plugins/{插件名}/{模板}.php
+     *   2. templates/default/plugins/{插件名}/{模板}.php     （当前主题不是 default 时）
+     *   3. templates/{当前主题}/{模板}.php                   （老约定：主题根目录，兼容既有主题）
+     *   4. plugins/{插件名}/templates/{模板}.php             （插件自带，作者写在这里）
+     * 都没有就 500。
+     *
+     * 以前只有 render()，而它只认 templates/ 目录 —— 第三方作者想出一个页面，
+     * 只能把 HTML 塞进 PHP 里 echo，或者让用户把模板文件拷进主题目录，两条路都违背
+     * 「作者只在自己目录里写代码」。这个方法把模板的归属还给插件。
+     *
+     * @param string $plugin   插件目录名（小写字母/数字/连字符，会做白名单校验防路径穿越）
+     * @param string $template 模板名（不含 .php，仅允许小写字母/数字/下划线）
+     * @param array  $vars     注入模板作用域的变量
+     */
+    public static function renderPlugin(string $plugin, string $template, array $vars = []): void
+    {
+        // 白名单校验：插件名与模板名都来自代码调用，但仍然不允许出现 / . 等路径字符，
+        // 避免出现 ../ 之类的路径穿越
+        if (!preg_match('/^[a-z0-9][a-z0-9\-]*$/', $plugin)) {
+            http_response_code(500);
+            echo '插件名不合法: ' . Security::e($plugin);
+            exit;
+        }
+        if (!preg_match('/^[a-z0-9_]+$/', $template)) {
+            http_response_code(500);
+            echo '模板名不合法: ' . Security::e($template);
+            exit;
+        }
+
+        $theme = self::current();
+        $candidates = [self::$baseDir . '/' . $theme . '/plugins/' . $plugin . '/' . $template . '.php'];
+        if ($theme !== 'default') {
+            $candidates[] = self::$baseDir . '/default/plugins/' . $plugin . '/' . $template . '.php';
+        }
+        // 老约定：模板直接放在主题根目录（既有主题可能已经这么放了，保留兼容）
+        $candidates[] = self::$baseDir . '/' . $theme . '/' . $template . '.php';
+        // 插件自带
+        $candidates[] = __DIR__ . '/../plugins/' . $plugin . '/templates/' . $template . '.php';
+
+        $path = null;
+        foreach ($candidates as $candidate) {
+            if (is_file($candidate)) {
+                $path = $candidate;
+                break;
+            }
+        }
+
+        if ($path === null) {
+            http_response_code(500);
+            echo '插件模板文件不存在: ' . Security::e($plugin . '/' . $template);
+            exit;
+        }
+
+        // 与 render() 保持一致：变量同时供 partial() 继承
+        self::$currentVars = $vars;
+
         extract($vars, EXTR_SKIP);
         require $path;
     }

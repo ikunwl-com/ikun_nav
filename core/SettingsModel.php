@@ -24,8 +24,9 @@ class SettingsModel
         }
 
         // 默认值：SEO 字段留空，由 Route.php 根据 site_name + site_slogan 动态生成
-        // 注意：插件专属配置（wormhole_*、autolink_*、sitemap_cache_ttl、url_format_* 等）
-        // 已移至各插件的 schema.php，在插件启用时由 Plugin::ensureSchema 写入。
+        // 注意：插件专属配置（plugin_wormhole_*、plugin_auto-link_* 等）已移至各插件的 schema.php
+        // （plugin_ 前缀），在插件启用时由 Plugin::ensureSchema 写入；
+        // 旧版无前缀键（wormhole_enable、autolink_* 等）由 install/upgrade_v2.php 迁移。
         // Rewrite.php 核心类内置了 URL 格式默认值，无需在此提供。
         $defaults = [
             'site_name'        => '懒人导航',
@@ -41,6 +42,17 @@ class SettingsModel
             'enable_submit'    => '1',
             'need_review'      => '1',
             'show_weight'      => '1',
+            'block_all_ip'     => '0',
+            // 收录设置（核心自带功能，2026-09-20 从 submit 插件收归核心；
+            // 旧站 plugin_submit_* 由 install/upgrade_v2.php 迁移到此）
+            'submit_default_category' => '0',
+            'submit_require_category' => '1',
+            'submit_category_ids'     => '',
+            'submit_rate_limit'       => '5',
+            'submit_tdk_rate_limit'   => '10',
+            // 重复域名拦截（1=同域名已有 published/pending 记录时拒绝写入）
+            'submit_dedup'            => '1',
+            'submit_rules'            => '',
             'api_key_5118'     => '',
             'admin_email'      => '',
             'site_url'         => '',

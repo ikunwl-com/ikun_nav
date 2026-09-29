@@ -5,6 +5,9 @@
  */
 class Updater
 {
+    /** 在线更新时自动备份的保留份数（旧备份自动清理，备份管理页文案同步此值） */
+    public const BACKUP_KEEP = 3;
+
     /** 当前版本 */
     public static function currentVersion(): string
     {
@@ -14,7 +17,7 @@ class Updater
     /** 更新服务器基地址（可在 config.php 中覆盖 UPDATE_SERVER） */
     public static function serverUrl(): string
     {
-        return defined('UPDATE_SERVER') ? UPDATE_SERVER : 'https://update.example.com/lanrennav';
+        return defined('UPDATE_SERVER') ? UPDATE_SERVER : 'https://site.ikunwl.com/ikun_nav.php';
     }
 
     /** 本地更新缓存目录 */
@@ -158,9 +161,9 @@ class Updater
             return false;
         }
 
-        // 1. 备份核心文件（排除 data/ 和 install/）
+        // 1. 备份核心文件（排除 install/）
         $source = __DIR__ . '/..';
-        $exclude = ['data', 'install.lock', '.git', '.dumate', '.env', '.user.ini'];
+        $exclude = ['install.lock', '.git', '.dumate', '.env', '.user.ini'];
         
         if (self::hasZipExtension()) {
             $fileBackup = $backupDir . '/files.zip';
@@ -265,9 +268,9 @@ class Updater
             }
         }
 
-        // 执行文件替换（保留 data/ 和 config.php）
+        // 执行文件替换（保留 config.php）
         $root = __DIR__ . '/..';
-        $excludePaths = ['data', 'config.php', 'install.lock'];
+        $excludePaths = ['config.php', 'install.lock'];
         $copyResult = self::copyUpdateFiles($tempDir, $root, '', $excludePaths);
         if (!$copyResult['success']) {
             self::rmDir($tempDir);
@@ -376,7 +379,7 @@ class Updater
         // 1. 回滚文件
         $fileBackup = $backupDir . '/' . ($info['files'] ?? 'files.zip');
         if (file_exists($fileBackup)) {
-            $exclude = ['data', 'config.php', 'install.lock', '.user.ini', '.htaccess'];
+            $exclude = ['config.php', 'install.lock', '.user.ini', '.htaccess'];
             
             if (is_dir($fileBackup)) {
                 // 降级：目录格式备份
@@ -451,12 +454,34 @@ class Updater
         return $backups;
     }
 
-    /** 清理旧备份（保留最近 N 个） */
-    public static function cleanOldBackups(int $keep = 5): void
+    /** 清理旧备份（保留最近 N 个，默认 BACKUP_KEEP 份） */
+    public static function cleanOldBackups(int $keep = self::BACKUP_KEEP): void
     {
         $backups = self::listBackups();
         foreach (array_slice($backups, $keep) as $b) {
             self::rmDir($b['path']);
+        }
+    }
+
+    /**
+     * 清理下载缓存中的历史更新包（data/updates/update-*）
+     * @param string $keepFile 需要保留的文件名（basename）；留空则删除全部更新包
+     */
+    public static function cleanOldPackages(string $keepFile = ''): void
+    {
+        $dir = self::cacheDir();
+        $files = [];
+        foreach (['zip', 'zba'] as $ext) {
+            foreach ((glob($dir . '/update-*.' . $ext) ?: []) as $f) {
+                $files[] = $f;
+            }
+        }
+        $keepBase = $keepFile !== '' ? basename($keepFile) : '';
+        foreach ($files as $f) {
+            if ($keepBase !== '' && basename($f) === $keepBase) {
+                continue;
+            }
+            @unlink($f);
         }
     }
 
@@ -566,7 +591,7 @@ class Updater
             if ($item === '.' || $item === '..') {
                 continue;
             }
-            // 跳过排除项（data/ 目录、.user.ini、.git 等）
+            // 跳过排除项（.user、.ini、.git 等）
             foreach ($exclude as $ex) {
                 if (strpos($item, $ex) === 0) {
                     continue 2;
@@ -790,7 +815,7 @@ class Updater
 
     private static function cleanCoreFiles(string $root): void
     {
-        $keep = ['data', 'config.php', 'install.lock', '.htaccess', '.user.ini'];
+        $keep = ['config.php', 'install.lock', '.htaccess', '.user.ini'];
         $items = array_diff(scandir($root), ['.', '..']);
         foreach ($items as $item) {
             if (in_array($item, $keep, true)) {

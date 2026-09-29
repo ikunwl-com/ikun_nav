@@ -20,6 +20,9 @@
  *   plugin_notify_on_feedback   - 收到反馈时通知 (1/0)
  *   plugin_notify_on_approve    - 审核通过时通知 (1/0)
  *   plugin_notify_on_reject     - 审核拒绝时通知 (1/0)
+ *   plugin_notify_approved_subject / plugin_notify_approved_content - 审核通过邮件模板（发给提交者，留空用默认）
+ *   plugin_notify_rejected_subject  / plugin_notify_rejected_content  - 审核拒绝邮件模板（发给提交者，留空用默认）
+ *   模板可用变量：{site_name} 提交的站点名称、{site_url} 站点网址、{site_title} 本站站名
  */
 
 if (!defined('APP_VERSION') || !class_exists('Database')) {
@@ -482,6 +485,102 @@ HTML;
 }
 
 // ============================================================
+//  审核结果通知模板（自定义标题 + 内容，支持变量）
+// ============================================================
+
+/**
+ * 获取审核通知模板配置（主题/正文）
+ * @param string $type   approved=通过 / rejected=拒绝
+ * @param string $part   subject=标题 / content=正文
+ * @return string 配置值，未设置返回 ''
+ */
+function notify_template_config($type, $part)
+{
+    return notify_config($type . '_' . $part, '');
+}
+
+/**
+ * 渲染模板：替换 {变量} 占位符
+ * @param string $tpl  模板文本（标题或正文，正文可为 HTML）
+ * @param array  $vars 变量 => 值
+ * @return string
+ */
+function notify_render_template($tpl, array $vars)
+{
+    foreach ($vars as $key => $val) {
+        $tpl = str_replace('{' . $key . '}', (string)$val, $tpl);
+    }
+    return $tpl;
+}
+
+/**
+ * 内置默认模板（发送给提交者的审核结果邮件）
+ * @param string $type approved=通过 / rejected=拒绝
+ * @param string $part subject=标题 / content=正文
+ * @return string
+ */
+function notify_default_template($type, $part)
+{
+    $defaults = [
+        'approved' => [
+            'subject' => '您提交的{site_name}站点审核已通过',
+            'content' => '<p>您好：</p>'
+                . '<p>您提交的站点 <strong>{site_name}</strong> 已通过审核，现已发布：</p>'
+                . '<p><a href="{site_url}" style="color:#667eea;text-decoration:none;">{site_url}</a></p>'
+                . '<p>感谢您对我们的支持！</p>',
+        ],
+        'rejected' => [
+            'subject' => '您提交的{site_name}站点审核已拒绝',
+            'content' => '<p>您好：</p>'
+                . '<p>您提交的站点 <strong>{site_name}</strong> 审核未通过，未予收录。</p>'
+                . '<p>如需了解原因，请联系我们。</p>',
+        ],
+    ];
+
+    return isset($defaults[$type][$part]) ? $defaults[$type][$part] : '';
+}
+
+/**
+ * 构建审核结果通知邮件（发给提交者）
+ * @param string $type     approved / rejected
+ * @param string $siteName 站点名称
+ * @param string $siteUrl  站点地址
+ * @return array [subject, body]
+ */
+function notify_build_review_mail($type, $siteName, $siteUrl)
+{
+    $subject = notify_template_config($type, 'subject');
+    $content = notify_template_config($type, 'content');
+
+    // 未配置则使用默认模板
+    if ($subject === '') {
+        $subject = notify_default_template($type, 'subject');
+    }
+    if ($content === '') {
+        $content = notify_default_template($type, 'content');
+    }
+
+    $siteTitle = setting('site_name', '懒人导航');
+
+    // 标题是纯文本（不做 HTML 转义，但剔除换行防止邮件头注入）
+    $subject = notify_render_template($subject, [
+        'site_name'  => $siteName,
+        'site_url'   => $siteUrl,
+        'site_title' => $siteTitle,
+    ]);
+    $subject = str_replace(["\r", "\n"], '', $subject);
+
+    // 正文是 HTML：变量值做 HTML 转义，防止站点名/URL 中的引号等破坏邮件 HTML
+    $content = notify_render_template($content, [
+        'site_name'  => htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8'),
+        'site_url'   => htmlspecialchars($siteUrl, ENT_QUOTES, 'UTF-8'),
+        'site_title' => htmlspecialchars($siteTitle, ENT_QUOTES, 'UTF-8'),
+    ]);
+
+    return [$subject, notify_email_template($subject, $content)];
+}
+
+// ============================================================
 //  钩子注册
 // ============================================================
 
@@ -599,8 +698,8 @@ Plugin::registerHook('site_approved', function ($data) {
             // 通知提交者（仅在提交者有邮箱时）
             $submitEmail = isset($site['submit_email']) ? $site['submit_email'] : '';
             if (!empty($submitEmail)) {
-                $userBody = notify_email_template('您的站点已通过审核', "<p>您提交的站点 <strong>" . htmlspecialchars($siteName) . "</strong> 已通过管理员审核，现已发布。</p>" . ($siteUrl ? "<p><a href=\"" . htmlspecialchars($siteUrl) . "\" style=\"color:#667eea;text-decoration:none;\">" . htmlspecialchars($siteUrl) . "</a></p>" : '') . "<p style=\"margin-top:24px;\">感谢您对懒人导航的支持！</p>");
-                notify_send('approved', '【' . setting('site_name', '懒人导航') . '】您的站点已通过审核', $userBody, [$submitEmail]);
+                list($userSubject, $userBody) = notify_build_review_mail('approved', $siteName, $siteUrl);
+                notify_send('approved', $userSubject, $userBody, [$submitEmail]);
             }
 }, 10);
 
@@ -633,7 +732,12 @@ Plugin::registerHook('site_rejected', function ($data) {
             // 通知提交者（仅在提交者有邮箱时）
             $submitEmail = isset($site['submit_email']) ? $site['submit_email'] : '';
             if (!empty($submitEmail)) {
-                $userBody = notify_email_template('您的站点审核未通过', "<p>您提交的站点 <strong>" . htmlspecialchars($siteName) . "</strong> 审核未通过。</p>" . ($siteUrl ? "<p>" . htmlspecialchars($siteUrl) . "</p>" : '') . "<p style=\"margin-top:24px;\">如需了解原因，请联系管理员。</p>");
-                notify_send('rejected', '【' . setting('site_name', '懒人导航') . '】您的站点审核未通过', $userBody, [$submitEmail]);
+                list($userSubject, $userBody) = notify_build_review_mail('rejected', $siteName, $siteUrl);
+                notify_send('rejected', $userSubject, $userBody, [$submitEmail]);
             }
 }, 10);
+
+// ========== 后台「基础设置」页快捷入口（设置页见 admin.php） ==========
+Plugin::registerHook('admin_settings_links', function () {
+    echo '<a class="settings-tab" href="/admin/plugin.php?p=notify"><i class="ti ti-mail"></i> 邮箱通知</a>';
+});

@@ -1,13 +1,15 @@
 <?php
 /**
  * 邮箱通知插件 - 管理页面
- * 通过 /admin/plugin.php?p=notify 访问
- * 本文件由分发器加载，adminHeader()/adminFooter() 已由分发器处理
+ * 通过 /admin/plugin.php?p=notify 访问（分发器已校验插件启用并输出后台头尾）
  *
- * 功能：
- *   1. 通知发送日志列表（分页、筛选）
- *   2. SMTP 测试发送
- *   3. 清空日志
+ * 统一约定（内置插件）：插件设置与管理全部放在本文件；
+ * include.php 只负责函数/类定义与事件钩子注册，不再有 main.php 设置 Tab。
+ *
+ * 页面结构：
+ *   1. SMTP 邮箱配置（设置表单，POST save_settings 由本页自身处理）
+ *   2. SMTP 状态 & 测试发送
+ *   3. 通知发送日志列表（分页、筛选、删除、清空）
  */
 
 if (!defined('APP_VERSION') || !class_exists('Database')) {
@@ -32,7 +34,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $action = isset($_POST['action']) ? $_POST['action'] : '';
 
-    if ($action === 'test_send') {
+    // 保存邮箱通知配置（SMTP + 通知开关 + 审核结果模板），插件自治处理，不依赖 admin/settings.php
+    if ($action === 'save_settings') {
+        try {
+            $notifyData = [
+                'smtp_host'   => Security::cleanString($_POST['notify_smtp_host'] ?? '', 200),
+                'smtp_port'   => (string)max(1, min(65535, Security::int($_POST['notify_smtp_port'] ?? 465))),
+                'smtp_user'   => Security::cleanString($_POST['notify_smtp_user'] ?? '', 200),
+                'smtp_pass'   => Security::cleanString($_POST['notify_smtp_pass'] ?? '', 200),
+                'smtp_secure' => Security::enum($_POST['notify_smtp_secure'] ?? 'ssl', ['ssl', 'tls', 'none'], 'ssl'),
+                'from_email'  => Security::cleanString($_POST['notify_from_email'] ?? '', 200),
+                'from_name'   => Security::cleanString($_POST['notify_from_name'] ?? '', 100),
+                'recipient'   => Security::cleanString($_POST['notify_recipient'] ?? '', 500),
+                'on_submit'   => isset($_POST['notify_on_submit']) ? '1' : '0',
+                'on_feedback' => isset($_POST['notify_on_feedback']) ? '1' : '0',
+                'on_approve'  => isset($_POST['notify_on_approve']) ? '1' : '0',
+                'on_reject'   => isset($_POST['notify_on_reject']) ? '1' : '0',
+                // 审核结果通知模板（发给提交者，留空使用内置默认）
+                'approved_subject' => Security::cleanString($_POST['notify_approved_subject'] ?? '', 200),
+                'approved_content' => Security::cleanHtml($_POST['notify_approved_content'] ?? '', 20000),
+                'rejected_subject' => Security::cleanString($_POST['notify_rejected_subject'] ?? '', 200),
+                'rejected_content' => Security::cleanHtml($_POST['notify_rejected_content'] ?? '', 20000),
+            ];
+            foreach ($notifyData as $key => $value) {
+                Plugin::setConfig('notify', $key, $value);
+            }
+            if (class_exists('Logger')) {
+                Logger::log('admin_setting', "修改邮箱通知设置 admin_id=" . (isset($_SESSION['admin_id']) ? $_SESSION['admin_id'] : '?') . " IP=" . Security::getClientIP());
+            }
+            redirect('/admin/plugin.php?p=notify&ok=' . urlencode('邮箱通知配置已保存'));
+        } catch (\Exception $e) {
+            $msg = '保存失败: ' . $e->getMessage();
+            $msgType = 'error';
+        }
+    } elseif ($action === 'test_send') {
         try {
             // SMTP 测试发送
             $testEmail = trim(isset($_POST['test_email']) ? $_POST['test_email'] : '');
@@ -108,6 +143,27 @@ if (isset($_GET['ok'])) {
     $msgType = 'error';
 }
 
+// ========== 设置表单默认值（读取插件配置） ==========
+$cfg = function ($key, $default = '') {
+    return (string) Plugin::config('notify', $key, $default);
+};
+$smtpHost   = $cfg('smtp_host', '');
+$smtpPort   = $cfg('smtp_port', '465');
+$smtpUser   = $cfg('smtp_user', '');
+$smtpPass   = $cfg('smtp_pass', '');
+$smtpSecure = $cfg('smtp_secure', 'ssl');
+$fromEmail  = $cfg('from_email', '');
+$fromName   = $cfg('from_name', '懒人导航');
+$recipient  = $cfg('recipient', '');
+$onSubmit   = $cfg('on_submit', '1') === '1';
+$onFeedback = $cfg('on_feedback', '1') === '1';
+$onApprove  = $cfg('on_approve', '1') === '1';
+$onReject   = $cfg('on_reject', '1') === '1';
+$approveSubject = $cfg('approved_subject', '');
+$approveContent = $cfg('approved_content', '');
+$rejectSubject  = $cfg('rejected_subject', '');
+$rejectContent  = $cfg('rejected_content', '');
+
 // ========== 查询日志列表 ==========
 $page = max(1, (int)(isset($_GET['page']) ? $_GET['page'] : 1));
 $perPage = 20;
@@ -166,11 +222,132 @@ $typeLabels = [
   <?php adminAlert($msg, $msgType); ?>
 <?php endif; ?>
 
-<!-- SMTP 快速状态 + 测试发送 -->
+<!-- 1. SMTP 邮箱配置 -->
+<div class="card" style="margin-bottom:20px;" id="notify-settings">
+  <div class="card-header"><span class="card-title">SMTP 邮箱配置</span></div>
+  <div style="padding:20px;">
+    <form method="POST" action="/admin/plugin.php?p=notify">
+      <input type="hidden" name="csrf_token" value="<?= Security::eAttr(isset($_SESSION['csrf_token']) ? $_SESSION['csrf_token'] : '') ?>">
+      <input type="hidden" name="action" value="save_settings">
+
+      <div class="form-row">
+        <div class="form-group flex-1">
+          <label>SMTP 服务器</label>
+          <input type="text" class="form-input" name="notify_smtp_host" value="<?= Security::eAttr($smtpHost) ?>" placeholder="smtp.qq.com" maxlength="200">
+          <div class="form-help">QQ邮箱: smtp.qq.com / 163邮箱: smtp.163.com / Gmail: smtp.gmail.com</div>
+        </div>
+        <div class="form-group" style="width:120px;">
+          <label>端口</label>
+          <input type="number" class="form-input" name="notify_smtp_port" value="<?= Security::eAttr($smtpPort) ?>" placeholder="465" min="1" max="65535">
+        </div>
+        <div class="form-group" style="width:120px;">
+          <label>加密方式</label>
+          <select class="form-input" name="notify_smtp_secure">
+            <option value="ssl" <?= $smtpSecure === 'ssl' ? 'selected' : '' ?>>SSL</option>
+            <option value="tls" <?= $smtpSecure === 'tls' ? 'selected' : '' ?>>TLS</option>
+            <option value="none" <?= $smtpSecure === 'none' ? 'selected' : '' ?>>无加密</option>
+          </select>
+          <div class="form-help">SSL 用 465，TLS 用 587</div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group flex-1">
+          <label>SMTP 用户名</label>
+          <input type="text" class="form-input" name="notify_smtp_user" value="<?= Security::eAttr($smtpUser) ?>" placeholder="发件邮箱地址" maxlength="200">
+        </div>
+        <div class="form-group flex-1">
+          <label>SMTP 密码 / 授权码</label>
+          <input type="password" class="form-input" name="notify_smtp_pass" value="<?= Security::eAttr($smtpPass) ?>" placeholder="邮箱密码或授权码" maxlength="200">
+          <div class="form-help">QQ/163等需使用授权码而非登录密码</div>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group flex-1">
+          <label>发件人邮箱</label>
+          <input type="email" class="form-input" name="notify_from_email" value="<?= Security::eAttr($fromEmail) ?>" placeholder="noreply@example.com" maxlength="200">
+          <div class="form-help">通常与 SMTP 用户名一致</div>
+        </div>
+        <div class="form-group flex-1">
+          <label>发件人名称</label>
+          <input type="text" class="form-input" name="notify_from_name" value="<?= Security::eAttr($fromName) ?>" placeholder="懒人导航" maxlength="100">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>通知收件人</label>
+        <input type="text" class="form-input" name="notify_recipient" value="<?= Security::eAttr($recipient) ?>" placeholder="admin@example.com" maxlength="500">
+        <div class="form-help">多个收件人用英文逗号分隔，如 admin@xx.com,admin2@xx.com</div>
+      </div>
+
+      <div class="form-group">
+        <label>通知触发条件</label>
+        <div class="form-help" style="margin-bottom:12px;">勾选需要发送邮件通知的事件：</div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <label class="flex-center-gap-10">
+            <input type="checkbox" name="notify_on_submit" value="1" <?= $onSubmit ? 'checked' : '' ?> class="wh-18">
+            <span>站点提交通知 <span class="text-xs-dim-2">（用户通过前台提交站点时）</span></span>
+          </label>
+          <label class="flex-center-gap-10">
+            <input type="checkbox" name="notify_on_feedback" value="1" <?= $onFeedback ? 'checked' : '' ?> class="wh-18">
+            <span>反馈站点通知 <span class="text-xs-dim-2">（用户提交站点反馈/报错时）</span></span>
+          </label>
+          <label class="flex-center-gap-10">
+            <input type="checkbox" name="notify_on_approve" value="1" <?= $onApprove ? 'checked' : '' ?> class="wh-18">
+            <span>审核通过通知 <span class="text-xs-dim-2">（管理员审核通过站点时）</span></span>
+          </label>
+          <label class="flex-center-gap-10">
+            <input type="checkbox" name="notify_on_reject" value="1" <?= $onReject ? 'checked' : '' ?> class="wh-18">
+            <span>审核拒绝通知 <span class="text-xs-dim-2">（管理员拒绝站点时）</span></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-top:28px;">
+        <label>审核结果通知模板 <span class="text-xs-dim-2">（发给站点提交者的邮件，可自定义）</span></label>
+        <div class="form-help" style="margin-bottom:12px;">
+          可用变量：<code>{site_name}</code> 提交的站点名称、<code>{site_url}</code> 站点网址、<code>{site_title}</code> 本站站名（即发件网站名称）。正文支持 HTML，留空则使用默认模板。
+        </div>
+
+        <div style="background:#f8f9fa;border:1px solid #e9ecef;border-radius:8px;padding:16px;margin-bottom:14px;">
+          <div style="font-weight:600;margin-bottom:10px;color:#15803d;"><i class="ti ti-circle-check"></i> 审核通过邮件</div>
+          <div class="form-group" style="margin-bottom:10px;">
+            <label>邮件标题</label>
+            <input type="text" class="form-input" name="notify_approved_subject" value="<?= Security::eAttr($approveSubject) ?>" maxlength="200" placeholder="您提交的{site_name}站点审核已通过">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>邮件内容（HTML）</label>
+            <textarea name="notify_approved_content" class="form-textarea font-mono-sm" rows="6" placeholder="您好：&#10;您提交的站点 {site_name} 已通过审核，现已发布：&#10;{site_url}&#10;感谢您对我们的支持！"><?= Security::e($approveContent) ?></textarea>
+          </div>
+        </div>
+
+        <div style="background:#f8f9fa;border:1px solid #e9ecef;border-radius:8px;padding:16px;">
+          <div style="font-weight:600;margin-bottom:10px;color:#b91c1c;"><i class="ti ti-circle-x"></i> 审核拒绝邮件</div>
+          <div class="form-group" style="margin-bottom:10px;">
+            <label>邮件标题</label>
+            <input type="text" class="form-input" name="notify_rejected_subject" value="<?= Security::eAttr($rejectSubject) ?>" maxlength="200" placeholder="您提交的{site_name}站点审核已拒绝">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>邮件内容（HTML）</label>
+            <textarea name="notify_rejected_content" class="form-textarea font-mono-sm" rows="6" placeholder="您好：&#10;您提交的站点 {site_name} 审核未通过，未予收录。&#10;如需了解原因，请联系我们。"><?= Security::e($rejectContent) ?></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="text-right">
+        <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy"></i> 保存邮箱配置</button>
+        <a href="#notify-logs" class="btn" style="margin-left:8px;"><i class="ti ti-mail"></i> 查看发送日志</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 2. SMTP 快速状态 + 测试发送 -->
 <div class="card" style="margin-bottom:20px;">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
     <span class="card-title">SMTP 状态 & 测试</span>
-    <a href="/admin/settings.php?tab=notify" class="btn btn-sm"><i class="ti ti-settings"></i> SMTP 配置</a>
+    <a href="#notify-settings" class="btn btn-sm"><i class="ti ti-settings"></i> 前往配置</a>
   </div>
   <div style="padding:16px 20px;">
     <div style="display:flex;gap:30px;flex-wrap:wrap;margin-bottom:16px;font-size:14px;">
@@ -200,8 +377,8 @@ $typeLabels = [
   </div>
 </div>
 
-<!-- 日志列表 -->
-<div class="card">
+<!-- 3. 日志列表 -->
+<div class="card" id="notify-logs">
   <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
     <span class="card-title">通知发送日志 <span class="text-xs-dim-2">（共 <?= $total ?> 条）</span></span>
     <?php if ($total > 0): ?>

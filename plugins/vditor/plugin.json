@@ -1,0 +1,12 @@
+{
+    "name": "vditor",
+    "title": "Vditor 编辑器",
+    "version": "1.2.1",
+    "author": "懒人导航",
+    "description": "为文章编辑接入 Vditor 编辑器，支持 Markdown 语法、代码块、表格与丰富工具栏；支持图片上传（选择/粘贴/拖拽）与文章删除、更新时附件级联清理。",
+    "main_file": "include.php",
+    "hooks": ["article_editor_after"],
+    "tables": [],
+    "builtin": true,
+    "enabled": "0"
+}

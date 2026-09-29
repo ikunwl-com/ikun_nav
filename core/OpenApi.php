@@ -8,7 +8,8 @@
  *      - 插件启用后，其声明的接口自动生效（无需改动 api/index.php）
  *      - 后台「API 密钥」使用说明自动列出已启用插件的查询案例与使用说明
  *
- * 插件接口声明文件约定（可选）：plugins/{插件名}/api.php
+ * 插件接口声明文件约定（可选）：plugins/{插件名}/api.php，且插件 plugin.json 必须声明 "api_file": "api.php"
+ *   （未声明不加载：防止把"请求处理器"型文件如 appcenter/api.php 误当声明文件 include，导致宿主页面被其 exit 中断）
  *   <?php
  *   if (!defined('APP_VERSION') || !class_exists('Plugin')) { die('Forbidden'); }
  *
@@ -130,6 +131,46 @@ class OpenApi
                 'example'  => 'GET /api/open/stats',
             ],
             [
+                'endpoint' => 'open/friendlinks',
+                'method'   => 'GET',
+                'handler'  => 'api_open_friendlinks',
+                'group'    => '友情链接',
+                'title'    => '友链列表',
+                'desc'     => '获取友情链接列表（友情链接是核心自带功能，不再依赖插件）。',
+                'params'   => 'limit(1-200, 默认50), status=active(默认,仅显示中)|all(全部)',
+                'example'  => 'GET /api/open/friendlinks?limit=50&status=active',
+            ],
+            [
+                'endpoint' => 'open/friendlink/create',
+                'method'   => 'POST',
+                'handler'  => 'api_open_friendlink_create',
+                'group'    => '友情链接',
+                'title'    => '新增友链',
+                'desc'     => '新增一条友情链接。',
+                'params'   => 'JSON：name* / url* / icon / css_class / sort_order / status(1|0)',
+                'example'  => "POST /api/open/friendlink/create  body: {\"name\":\"示例站\",\"url\":\"https://example.com\"}",
+            ],
+            [
+                'endpoint' => 'open/friendlink/update',
+                'method'   => 'POST',
+                'handler'  => 'api_open_friendlink_update',
+                'group'    => '友情链接',
+                'title'    => '编辑友链',
+                'desc'     => '按 ID 修改一条友情链接。',
+                'params'   => 'JSON：id* / name / url / icon / css_class / sort_order / status(1|0)',
+                'example'  => "POST /api/open/friendlink/update  body: {\"id\":1,\"name\":\"新名称\"}",
+            ],
+            [
+                'endpoint' => 'open/friendlink/delete',
+                'method'   => 'POST',
+                'handler'  => 'api_open_friendlink_delete',
+                'group'    => '友情链接',
+                'title'    => '删除友链',
+                'desc'     => '按 ID 删除一条友情链接。',
+                'params'   => 'JSON：id*',
+                'example'  => "POST /api/open/friendlink/delete  body: {\"id\":1}",
+            ],
+            [
                 'endpoint' => 'open/plugins',
                 'method'   => 'GET',
                 'handler'  => 'api_open_plugins',
@@ -228,7 +269,14 @@ class OpenApi
 
         $defs = [];
         foreach (Plugin::scan() as $name => $info) {
-            $file = Plugin::getDir($name) . '/api.php';
+            // 仅加载插件在 plugin.json 中显式声明的声明文件（api_file，须为插件目录下的纯文件名）。
+            // 未声明的一律跳过——若盲目 include 各插件的 api.php，会误执行"请求处理器"型文件
+            // （如 appcenter/api.php 是独立 AJAX 入口，被 include 时会直接 CSRF 校验失败并 exit，破坏宿主页面）。
+            $relApi = (string)($info['api_file'] ?? '');
+            if ($relApi === '' || $relApi !== basename($relApi) || strpos($relApi, '..') !== false) {
+                continue;
+            }
+            $file = Plugin::getDir($name) . '/' . $relApi;
             if (!is_file($file)) {
                 continue;
             }

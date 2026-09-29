@@ -180,13 +180,12 @@ adminHeader('推荐管理');
                                 </div>
                             </td>
                             <td class="py-10 px-6">
-                                <form method="POST" class="d-inline" onsubmit="return confirm('确定取消推荐？')">
-                                    <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
-                                    <input type="hidden" name="action" value="remove">
-                                    <input type="hidden" name="site_id" value="<?= $id ?>">
-                                    <input type="hidden" name="category_id" value="<?= (int)$catId ?>">
-                                    <button type="submit" class="btn btn-sm btn-danger">取消</button>
-                                </form>
+                                <?php /* 行内按钮用 form="..." 关联到表格外的独立表单：
+                                   HTML 不允许 form 嵌套，套在这里会被浏览器丢弃，
+                                   那样点「取消」提交的其实是上面的排序表单（action=reorder），取消推荐根本不生效。 */ ?>
+                                <button type="submit" form="rmSite<?= $id ?>" name="action" value="remove"
+                                        class="btn btn-sm btn-danger"
+                                        onclick="return confirm('确定取消推荐？')">取消</button>
                             </td>
                         </tr>
                         <?php endforeach; ?>
@@ -194,6 +193,18 @@ adminHeader('推荐管理');
                 </table>
                 <button type="submit" class="btn btn-primary mt-8" ><i class="ti ti-check"></i> 保存排序</button>
             </form>
+
+            <?php /* 行内「取消推荐」的独立表单：必须放在排序表单外面（HTML 不允许 form 嵌套） */ ?>
+            <?php foreach ($featuredSites as $s):
+                $sid = (int)($s['id'] ?? 0);
+                if ($sid <= 0) continue;
+            ?>
+            <form id="rmSite<?= $sid ?>" method="POST" style="display:none">
+                <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
+                <input type="hidden" name="site_id" value="<?= $sid ?>">
+                <input type="hidden" name="category_id" value="<?= (int)$catId ?>">
+            </form>
+            <?php endforeach; ?>
             <?php endif; ?>
         </div>
 
