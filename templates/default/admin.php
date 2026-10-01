@@ -23,7 +23,7 @@ $themeTitle = Theme::getInfo($themeName)['title'] ?? $themeName;
 // ========== POST 保存 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        redirect('/admin/theme.php?name=' . urlencode($themeName) . '&err=' . urlencode('CSRF验证失败'));
+        redirect(adminUrl('theme.php?name=' . urlencode($themeName) . '&err=' . urlencode('CSRF验证失败')));
     }
 
     Theme::setConfig([
@@ -34,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (class_exists('Logger')) {
         Logger::log('admin_setting', "修改主题设置 theme={$themeName} admin_id=" . ($_SESSION['admin_id'] ?? '?') . ' IP=' . Security::getClientIP());
     }
-    redirect('/admin/theme.php?name=' . urlencode($themeName) . '&ok=' . urlencode('主题设置已保存'));
+    redirect(adminUrl('theme.php?name=' . urlencode($themeName) . '&ok=' . urlencode('主题设置已保存')));
 }
 
 // ========== GET 消息（PRG 跳转后） ==========
@@ -82,7 +82,7 @@ $customFooterCode = (string)Theme::config('custom_footer_code', '');
       </div>
 
       <div class="text-right" style="padding:0 16px 16px;">
-        <a href="/admin/themes.php" class="btn btn-secondary" style="margin-right:8px;"><i class="ti ti-arrow-left"></i> 返回主题管理</a>
+        <a href="<?= Security::eAttr(adminUrl('themes.php')) ?>" class="btn btn-secondary" style="margin-right:8px;"><i class="ti ti-arrow-left"></i> 返回主题管理</a>
         <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy"></i> 保存设置</button>
       </div>
     </form>

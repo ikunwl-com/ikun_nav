@@ -99,6 +99,8 @@ Plugin::addFilter('module_styles', function ($css) {
 | `site_approved` | 后台审核通过（`admin/review.php`、`admin/sites.php`） | `[['id','submit_email']]` |
 | `site_rejected` | 后台审核拒绝（`admin/review.php`） | `[['id','submit_email']]` |
 | `feedback_submitted` | 前台反馈提交（`api/index.php`） | `[['site_id','type','content','email','ip']]` |
+| `payment_order_created` | 支付插件建单成功（`plugins/payment/include.php`） | `[['order_no','order']]` |
+| `payment_paid` | 支付成功（幂等，只触发一次） | `[['order_no','order','user_id','amount','biz_type','biz_id','title','provider','channel','trade_no','buyer','meta','paid_at']]` |
 
 ---
 
@@ -130,17 +132,25 @@ Plugin::addFilter('module_styles', function ($css) {
 
 ---
 
-## 十、插件之间自己的钩子（`mu_*` 系列）
+## 十、插件之间自己的钩子（`payment_*` 系列）
 
-`mu_center_tabs`、`mu_user_can`、`mu_after_login`、`mu_render_page_*`、`mu_handle_post_*` 这一批
-**不是核心提供的**，而是 multiuser 插件给其他插件开的扩展口子（契约写在
-`plugins/multiuser/docs/EXTEND.md`）。
+现成的范例是**支付中心插件**（`plugins/payment/`）给其它插件开的扩展口子：
+
+| 钩子 | 类型 | 用途 |
+|---|---|---|
+| `payment_paid` | 事件 | 订单支付成功 → 业务插件在这里发货 / 入账 / 开通权限 |
+| `payment_order_created` | 事件 | 订单创建完成 |
+| `payment_providers` | 过滤 | 追加第三方支付渠道（返回 `['渠道key' => ['label','channels','ready','missing','pay','verify']]`） |
+| `payment_admin_fields` | 过滤 | 在支付设置页追加自己的配置框（字段名用 `pay_extra_{配置key}` 前缀） |
 
 规则：
 
-- 核心不认识这些钩子，multiuser 没启用时它们永远不会触发；
-- 要用就做存在性判断 / 降级处理，别把自己的核心功能押在另一个插件上；
+- 核心不认识这些钩子，payment 没启用时它们永远不会触发；
+- 要用就做存在性判断 / 降级处理（如 `class_exists('Payment') && Payment::enabled()`），
+  别把自己的核心功能押在另一个插件上；
 - 你自己的插件如果想给别人开扩展口子，照这个模式做：`Plugin::filter('你的前缀_xxx', $值)` + 一份文档说明。
+
+> 旧的 `mu_*` 系列（multiuser 插件的用户中心扩展口子）随 multiuser 插件下线已一并移除。
 
 ---
 

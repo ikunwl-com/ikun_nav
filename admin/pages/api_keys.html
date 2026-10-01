@@ -1,0 +1,159 @@
+<!-- admin-native · API 密钥 -->
+<div class="n-page-hd">
+    <h2>API 密钥</h2>
+    <span class="n-tip">开放接口（open/*）鉴权用；创建后完整密钥仅显示一次，请立即复制</span>
+</div>
+<div id="keyTable"></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    function numField(k, label, val) {
+        return '<div class="n-field"><label class="n-label">' + label + '</label><input class="n-input" type="number" name="' + k + '" value="' + val + '"></div>';
+    }
+
+    function formHtml(k) {
+        k = k || {};
+        return '<div class="n-field"><label class="n-label">密钥名称<span class="n-req">*</span></label>' +
+            '<input class="n-input" name="name" maxlength="100" value="' + NAV.esc(k.name || '') + '" placeholder="如：合作方 A"></div>' +
+            '<div class="n-form-grid">' +
+            numField('rate_limit_per_minute', '每分钟请求数', k.rate_limit_per_minute != null ? k.rate_limit_per_minute : 60) +
+            numField('rate_limit_per_hour', '每小时请求数', k.rate_limit_per_hour != null ? k.rate_limit_per_hour : 1000) +
+            numField('rate_limit_per_day', '每天请求数', k.rate_limit_per_day != null ? k.rate_limit_per_day : 10000) +
+            (k.id ? '<div class="n-field"><label class="n-label">状态</label><div style="height:32px;display:flex;align-items:center">' +
+                '<label class="n-check"><input type="checkbox" name="status"' + (k.status ? ' checked' : '') + '><span>启用</span></label></div></div>' : '') +
+            '</div>';
+    }
+
+    function collectFlags(root) {
+        var out = {};
+        root.querySelectorAll('input[name],select[name]').forEach(function (i) {
+            if (i.type === 'checkbox') { if (i.checked) out[i.name] = '1'; }
+            else out[i.name] = i.value;
+        });
+        return out;
+    }
+
+    function showKey(name, key) {
+        NAV.modal({
+            title: '创建成功',
+            width: 520,
+            content: '<div style="font-size:13.5px">密钥「' + NAV.esc(name) + '」已创建。<b style="color:var(--n-danger)">完整密钥仅显示一次</b>，离开后无法再次查看（列表中仅保留前缀），请妥善保存：</div>' +
+                '<div class="n-keybox"><code id="newKeyVal">' + NAV.esc(key) + '</code><button class="n-btn n-btn-sm n-btn-primary" id="copyKey">复制</button></div>',
+            onOpen: function (body) {
+                body.querySelector('#copyKey').onclick = function () {
+                    var t = body.querySelector('#newKeyVal').textContent;
+                    copyText(t);
+                };
+            },
+            buttons: [{ text: '我已保存', class: 'n-btn-primary', onClick: function (c) { c(); } }]
+        });
+    }
+
+    function copyText(t) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(t).then(function () { NAV.toast('已复制到剪贴板'); }, function () { NAV.toast('复制失败，请手动选择', 'warn'); });
+        } else {
+            var ta = document.createElement('textarea');
+            ta.value = t; document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); NAV.toast('已复制到剪贴板'); } catch (e) { NAV.toast('复制失败，请手动选择', 'warn'); }
+            ta.remove();
+        }
+    }
+
+    var fullCache = {};   // id -> 完整密钥（列表接口返回全量 api_key，随分页填充）
+
+    var tb = NAV.table({
+        mount: '#keyTable',
+        url: NAV.apiBase + '/api_keys.php',
+        limit: 20,
+        onLoad: function (rows) { rows.forEach(function (x) { fullCache[x.id] = x.api_key; }); },
+        toolbar: { items: [
+            { type: 'btn', text: '新建密钥', icon: 'plus', class: 'n-btn-primary', onClick: function () {
+                NAV.modal({ title: '新建 API 密钥', width: 520, content: formHtml(null), buttons: [
+                    { text: '取消', onClick: function (c) { c(); } },
+                    { text: '创建', class: 'n-btn-primary', onClick: function (close, body, btn) {
+                        var f = collectFlags(body);
+                        if (!f.name.trim()) { NAV.toast('请填写密钥名称', 'warn'); return; }
+                        btn.disabled = true;
+                        NAV.post(NAV.apiBase + '/api_keys.php', Object.assign({ action: 'create' }, f)).then(function (r) {
+                            btn.disabled = false;
+                            if (r && r.success) { close(); tb.reload(false); showKey(f.name, r.api_key); }
+                            else NAV.toast((r && r.message) || '创建失败', 'error');
+                        }).catch(function () { btn.disabled = false; });
+                    } }
+                ] });
+            } },
+            { type: 'spacer' },
+            { type: 'btn', text: '清理过期限流', onClick: function () {
+                NAV.post(NAV.apiBase + '/api_keys.php', { action: 'cleanup' }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '完成'); }
+                    else NAV.toast((r && r.message) || '操作失败', 'error');
+                });
+            } }
+        ] },
+        columns: [
+            { key: 'id', title: 'ID', width: 64, sortable: true },
+            { key: 'name', title: '名称', width: 150, templet: function (r) { return '<span class="n-name">' + NAV.esc(r.name) + '</span>'; } },
+            { key: 'api_key_short', title: '密钥', width: 190, templet: function (r) {
+                return '<code style="font-size:12.5px;color:var(--n-text-2)">' + NAV.esc(r.api_key_short) + '</code>' +
+                    (navigator.clipboard ? '<button class="n-op" data-copy="' + r.id + '" title="复制完整密钥">复制</button>' : '');
+            } },
+            { key: 'status', title: '状态', width: 80, templet: function (r) { return r.status ? '<span class="n-badge n-badge-green">启用</span>' : '<span class="n-badge n-badge-gray">停用</span>'; } },
+            { key: 'rate_limit_per_minute', title: '限流 分/时/天', width: 150, templet: function (r) { return '<span style="font-size:12.5px;color:var(--n-text-2)">' + r.rate_limit_per_minute + ' / ' + r.rate_limit_per_hour + ' / ' + r.rate_limit_per_day + '</span>'; } },
+            { key: 'call_count', title: '调用次数', width: 90, align: 'right', sortable: true },
+            { key: 'last_call_at', title: '最近调用', width: 130, cls: 'n-cell-nowrap', templet: function (r) { return '<span style="font-size:12.5px;color:var(--n-text-3)">' + NAV.esc(r.last_call_at || '—') + '</span>'; } },
+            { key: 'created_at', title: '创建时间', width: 130, cls: 'n-cell-nowrap' },
+            { key: '_ops', title: '操作', width: 130, cls: 'n-cell-nowrap', templet: function (r) {
+                return '<button class="n-op" data-edit="' + r.id + '">编辑</button><button class="n-op n-op-danger" data-del="' + r.id + '">删除</button>';
+            } }
+        ]
+    });
+    if (!tb) return;
+
+    tb.element.querySelector('tbody').addEventListener('click', function (e) {
+        var t;
+        if ((t = e.target.closest('[data-copy]'))) {
+            var id = t.getAttribute('data-copy');
+            if (fullCache[id]) copyText(fullCache[id]);
+            else NAV.toast('完整密钥仅在创建时可见，如需请重新生成', 'warn');
+            return;
+        }
+        if ((t = e.target.closest('[data-edit]'))) { openEdit(parseInt(t.getAttribute('data-edit'), 10)); return; }
+        if ((t = e.target.closest('[data-del]'))) {
+            var did = parseInt(t.getAttribute('data-del'), 10);
+            NAV.confirm({ title: '删除密钥', message: '删除后使用该密钥的接口调用将立即失效，确定删除？', okText: '删除', danger: true }, function () {
+                NAV.post(NAV.apiBase + '/api_keys.php', { action: 'delete', id: did }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '已删除'); tb.reload(false); }
+                    else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+        }
+    });
+
+    // 列表接口返回全量 api_key；onLoad 已缓存当前页，openEdit 内再按需补全
+    function openEdit(id) {
+        // 从完整缓存找不到单条，需重新拉列表匹配
+        NAV.get(NAV.apiBase + '/api_keys.php', { action: 'list', page: 1, limit: 100 }).then(function (r) {
+            var k = ((r && r.data) || []).find(function (x) { return x.id === id; });
+            if (!k) { NAV.toast('密钥不存在', 'error'); return; }
+            (r.data || []).forEach(function (x) { fullCache[x.id] = x.api_key; });
+            NAV.modal({ title: '编辑密钥', width: 520, content: formHtml(k), buttons: [
+                { text: '取消', onClick: function (c) { c(); } },
+                { text: '保存', class: 'n-btn-primary', onClick: function (close, body, btn) {
+                    var f = collectFlags(body); f.id = id;
+                    if (!f.name.trim()) { NAV.toast('请填写密钥名称', 'warn'); return; }
+                    btn.disabled = true;
+                    NAV.post(NAV.apiBase + '/api_keys.php', Object.assign({ action: 'update' }, f)).then(function (rr) {
+                        btn.disabled = false;
+                        if (rr && rr.success) { NAV.toast(rr.message || '已更新'); close(); tb.reload(false); }
+                        else NAV.toast((rr && rr.message) || '保存失败', 'error');
+                    }).catch(function () { btn.disabled = false; });
+                } }
+            ] });
+        });
+    }
+})();
+</script>

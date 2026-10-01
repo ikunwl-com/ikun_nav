@@ -166,7 +166,7 @@ echo renderPagination($page, $totalPages, $pgTemplate);
 
 rewrite 模式下默认格式：`category/{%slug%}/`、`site/{%id%}/`、`article/{%id%}/`、`category/{%slug%}/page-{%page%}/`（后台「伪静态设置」可自定义）。
 
-> **插件注册的路由**：submit / wormhole / article 等页面的 URL 类型由对应插件启用后注册（key 与用法不变）；插件也可以注册全新的 URL 类型（如 multiuser 的 `/user/login/`、`/ucenter/`），注册后同样用 `Theme::url('路由key', [...])` 生成，主题无需任何适配。插件路由的注册方式见 `data/docs/plugin-dev.md`「插件自定义路由（伪静态）」或在线文档 4.9 节。
+> **插件注册的路由**：submit / wormhole / article 等页面的 URL 类型由对应插件启用后注册（key 与用法不变）；插件也可以注册全新的 URL 类型（如会员类插件的 `/user/login/`、`/ucenter/`），注册后同样用 `Theme::url('路由key', [...])` 生成，主题无需任何适配。插件路由的注册方式见 `data/docs/plugin-dev.md`「插件自定义路由（伪静态）」或在线文档 4.9 节。
 
 ## 主题自带模块（modules.json）
 

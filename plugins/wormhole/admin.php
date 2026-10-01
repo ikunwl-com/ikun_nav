@@ -23,7 +23,7 @@ $redirectType = 'success';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        redirect('/admin/plugin.php?p=wormhole&msg=csrf');
+        redirect(adminUrl('plugin.php?p=wormhole&msg=csrf'));
     }
 
     $action = $_POST['action'] ?? '';
@@ -110,6 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             Plugin::setConfig('wormhole', 'enable',             isset($_POST['wormhole_enable']) ? '1' : '0');
             Plugin::setConfig('wormhole', 'need_review',        isset($_POST['wormhole_need_review']) ? '1' : '0');
             Plugin::setConfig('wormhole', 'fallback_category',  Security::cleanString($_POST['wormhole_fallback_category'] ?? '1', 50));
+            Plugin::setConfig('wormhole', 'mount_selector',      Security::cleanString($_POST['wormhole_mount_selector'] ?? '', 200));
             Plugin::setConfig('wormhole', 'rate_limit',         (string)max(0, Security::int($_POST['plugin_wormhole_rate_limit'] ?? 1)));
             $redirectMsg = '联盟设置已保存';
             Logger::log('admin_wormhole', "修改联盟设置 admin_id={$adminId} IP={$ip}");
@@ -165,7 +166,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ========== PRG：统一跳转 GET，防止刷新重复提交 ==========
     if ($redirectMsg) {
-        $url = '/admin/plugin.php?p=wormhole&tab=' . urlencode($redirectTab);
+        $url = adminUrl('plugin.php?p=wormhole&tab=' . urlencode($redirectTab));
         if ($redirectType === 'error') {
             $url .= '&err=' . urlencode($redirectMsg);
         } else {
@@ -174,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect($url);
     }
     // 无操作或空操作也跳转回当前页
-    redirect('/admin/plugin.php?p=wormhole');
+    redirect(adminUrl('plugin.php?p=wormhole'));
 }
 
 // ========== 获取数据 ==========
@@ -282,9 +283,9 @@ if ($msg) { adminAlert($msg, $msgType); }
             $displayMembers = $tab === 'pending' ? $wormhole->getMembers('pending') : $wormhole->getMembers();
             ?>
             <div class="flex-p-gap-b500">
-                <a href="/admin/plugin.php?p=wormhole&tab=members&subtab=all" class="btn btn-sm <?= $tab === 'all' ? 'btn-primary' : 'btn-ghost' ?> rounded-top-6">已审核</a>
+                <a href="<?= Security::eAttr(adminUrl('plugin.php?p=wormhole&tab=members&subtab=all')) ?>" class="btn btn-sm <?= $tab === 'all' ? 'btn-primary' : 'btn-ghost' ?> rounded-top-6">已审核</a>
                 <?php if ((int)$stats['pending_count'] > 0): ?>
-                <a href="/admin/plugin.php?p=wormhole&tab=members&subtab=pending" class="btn btn-sm <?= $tab === 'pending' ? 'btn-primary' : 'btn-ghost' ?> flex-center-gap-bbea">
+                <a href="<?= Security::eAttr(adminUrl('plugin.php?p=wormhole&tab=members&subtab=pending')) ?>" class="btn btn-sm <?= $tab === 'pending' ? 'btn-primary' : 'btn-ghost' ?> flex-center-gap-bbea">
                     待审核
                     <span class="badge badge-danger text-p-8470"><?= (int)$stats['pending_count'] ?></span>
                 </a>
@@ -412,7 +413,7 @@ if ($msg) { adminAlert($msg, $msgType); }
                     <span class="card-title"><i class="ti ti-plus"></i> 添加站点</span>
                 </div>
                 <div class="p-16">
-                    <form method="GET" class="flex-mb-gap-e274" action="/admin/plugin.php?p=wormhole&tab=members">
+                    <form method="GET" class="flex-mb-gap-e274" action="<?= Security::eAttr(adminUrl('plugin.php?p=wormhole&tab=members')) ?>">
                         <input type="text" name="q" value="<?= Security::eAttr($_GET['q'] ?? '') ?>" placeholder="搜索站点名称或域名..." class="form-input flex-1">
                         <input type="hidden" name="p" value="wormhole">
                         <input type="hidden" name="tab" value="members">
@@ -539,6 +540,12 @@ if ($msg) { adminAlert($msg, $msgType); }
             <label>自动加入频率限制（次/小时）</label>
             <input type="number" class="form-input" name="plugin_wormhole_rate_limit" value="<?= $rateLimit ?>" min="0" max="100" style="max-width:200px">
             <div class="form-help">同一域名每小时最多自动加入联盟次数，0=不限制</div>
+        </div>
+
+        <div class="form-group">
+            <label>前台入口挂载元素选择器</label>
+            <input type="text" name="wormhole_mount_selector" value="<?= Security::eAttr(Plugin::config('wormhole', 'mount_selector', '')) ?>" placeholder="如：.nav 或 #wormhole-entry" class="form-input">
+            <div class="form-help">填写 CSS 选择器后，虫洞联盟入口会插入匹配到的第一个元素内；留空则显示在主题侧边栏底部。</div>
         </div>
 
         <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy"></i> 保存设置</button>
@@ -677,7 +684,7 @@ function switchTab(tabId, el) {
     if (el) el.classList.add('active');
     // 更新 URL hash，便于刷新后保持当前 Tab（保留 p=wormhole，防止丢失插件参数）
     if (history.replaceState) {
-        history.replaceState(null, null, '/admin/plugin.php?p=wormhole&tab=' + tabId);
+        history.replaceState(null, null, <?= json_encode(adminUrl('plugin.php?p=wormhole&tab=')) ?> + tabId);
     }
 }
 

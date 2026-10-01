@@ -1,5 +1,0 @@
-# 多用户插件前台入口目录：禁止目录列表浏览，仅允许 index.php 正常执行
-Options -Indexes
-<FilesMatch "\.(php)$">
-    Require all granted
-</FilesMatch>

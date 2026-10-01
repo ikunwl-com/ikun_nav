@@ -1,0 +1,12 @@
+{
+    "name": "payment",
+    "title": "支付中心",
+    "version": "1.0.0",
+    "author": "懒人导航",
+    "description": "全站统一收款插件：内置支付宝官方（RSA2，电脑/手机网站支付）与易支付（彩虹协议，支付宝/微信/QQ 钱包）两种渠道，自带订单表与异步通知入口；其它插件通过 Payment 门面下单收款，支付成功回调 payment_paid 钩子自行发货/入账。",
+    "main_file": "include.php",
+    "schema_file": "schema.php",
+    "hooks": ["payment_paid", "payment_order_created", "payment_providers", "log_channels"],
+    "tables": ["payment_order"],
+    "builtin": true
+}

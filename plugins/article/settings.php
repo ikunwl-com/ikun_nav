@@ -26,7 +26,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // 保存前台按钮 class
                 $btnClass = Security::cleanString($_POST['btn_class'] ?? 'sidebar-item', 200);
                 Plugin::setConfig('article', 'btn_class', $btnClass);
-
+                $mountSelector = Security::cleanString($_POST['mount_selector'] ?? '', 200);
+                Plugin::setConfig('article', 'mount_selector', $mountSelector);
                 // 保存每页显示文章数
                 $perPage = max(1, min(100, Security::int($_POST['per_page'] ?? 10)));
                 Plugin::setConfig('article', 'per_page', (string)$perPage);
@@ -61,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ========== 读取当前设置 ==========
+$currentMountSelector = Plugin::config('article', 'mount_selector', '');
 $currentBtnClass = Plugin::config('article', 'btn_class', 'sidebar-item');
 $currentPerPage = (int)Plugin::config('article', 'per_page', '10');
 $currentCustomCss = Plugin::config('article', 'custom_css', '');
@@ -85,7 +87,7 @@ if ($msg) { adminAlert($msg, $msgType); }
 <div class="card">
     <div class="card-header flex-between-center">
         <span class="card-title"><i class="ti ti-settings"></i> 文章插件设置</span>
-        <a href="/admin/plugin.php?p=article" class="btn btn-secondary"><i class="ti ti-arrow-left"></i> 返回列表</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article')) ?>" class="btn btn-secondary"><i class="ti ti-arrow-left"></i> 返回列表</a>
     </div>
 
     <form method="POST">
@@ -103,6 +105,12 @@ if ($msg) { adminAlert($msg, $msgType); }
             <div class="form-help">
                 设置文章专栏入口在前台侧边栏使用的 CSS 类名。默认 <code>sidebar-item</code> 与分类导航风格一致。
             </div>
+            </div>
+
+        <div class="form-group">
+            <label>前台入口挂载元素选择器</label>
+            <input type="text" class="form-input" name="mount_selector" value="<?= Security::eAttr($currentMountSelector) ?>" placeholder="如：.nav 或 #article-entry">
+            <div class="form-help">填写 CSS 选择器后，文章专栏入口会插入匹配到的第一个元素内；留空则继续显示在主题的侧边栏底部。</div>
         </div>
 
         <!-- 每页显示条数 -->
@@ -135,16 +143,16 @@ if ($msg) { adminAlert($msg, $msgType); }
             </div>
         </div>
 
-        <!-- 用户中心对接（multiuser） -->
+        <!-- 用户中心对接（原 multiuser 插件的 mu_* 插槽） -->
         <div class="form-group">
             <label>用户中心对接（发表文章 / 文章管理）</label>
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                 <input type="checkbox" name="uc_enable" value="1" <?= $currentUcEnable ? 'checked' : '' ?> style="width:16px;height:16px;cursor:pointer;">
-                <span>启用（需 multiuser 插件）</span>
+                <span>启用（需提供 <code>mu_*</code> 用户中心插槽的插件；multiuser 已于 2026-10-01 下线，当前无提供方，此开关暂不生效）</span>
             </label>
             <div class="form-help">
-                启用后，登录用户在<strong>用户中心</strong>多出「发表文章」「文章管理」两个入口：可投稿、改稿、删稿（仅限自己的待审核稿件），按 multiuser 用户基座的插槽契约（<code>mu_center_tabs</code> 等）对接，不改动用户中心本体。
-                投稿权限走能力决策 <code>article.submit</code>（默认登录即可，其他插件可通过 <code>mu_user_can</code> 追加限制）。
+                启用后，登录用户在<strong>用户中心</strong>多出「发表文章」「文章管理」两个入口：可投稿、改稿、删稿（仅限自己的待审核稿件），按用户基座的插槽契约（<code>mu_center_tabs</code> 等）对接，不改动用户中心本体。
+                投稿权限走能力决策 <code>article.submit</code>（默认登录即可，其他插件可追加限制）。
             </div>
         </div>
 

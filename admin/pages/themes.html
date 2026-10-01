@@ -1,0 +1,69 @@
+<!-- admin-native · 主题管理 -->
+<div class="n-page-hd">
+    <h2>主题管理</h2>
+    <span class="n-tip">当前使用中的主题标记高亮，可一键切换</span>
+</div>
+<div class="n-grid" id="themeGrid"><div class="n-card"><div class="n-card-bd n-empty">加载中…</div></div></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    function load() {
+        NAV.get(NAV.apiBase + '/themes.php', { action: 'list' }).then(function (r) {
+            if (!r || !r.success) { document.getElementById('themeGrid').innerHTML = '<div class="n-card"><div class="n-card-bd n-empty">加载失败</div></div>'; return; }
+            render(r.data || []);
+        });
+    }
+
+    function render(themes) {
+        var grid = document.getElementById('themeGrid');
+        grid.innerHTML = '';
+        themes.forEach(function (t) {
+            var card = NAV.el('div', 'n-tcard' + (t.isCurrent ? ' cur' : ''));
+            var shot = t.screenshot
+                ? '<div class="n-tcard-shot"><img src="' + NAV.esc(t.screenshot) + '" alt="' + NAV.esc(t.title) + '" loading="lazy" onerror="this.closest(\'.n-tcard-shot\').innerHTML=\'无预览图\'"></div>'
+                : '<div class="n-tcard-shot">' + NAV.icon('theme', 30) + '</div>';
+            var ft = [];
+            if (t.isCurrent) {
+                ft.push('<span style="font-size:12.5px;color:var(--n-text-3)">当前主题</span>');
+                ft.push('<span class="n-spacer"></span>');
+                if (t.hasSettings) ft.push('<button class="n-btn n-btn-sm n-btn-primary" data-set="' + NAV.esc(t.name) + '">主题设置</button>');
+            } else {
+                ft.push('<span class="n-spacer"></span>');
+                ft.push('<button class="n-btn n-btn-sm n-btn-primary" data-use="' + NAV.esc(t.name) + '">启用</button>');
+            }
+            card.innerHTML = shot +
+                '<div class="n-tcard-bd">' +
+                '<div class="t">' + NAV.esc(t.title) + (t.isCurrent ? ' <span class="n-badge n-badge-green">使用中</span>' : '') + '</div>' +
+                '<div class="d">' + NAV.esc(t.description || '暂无描述') + '</div>' +
+                '<div class="m">作者 ' + NAV.esc(t.author || '未知') + ' · v' + NAV.esc(t.version || '1.0') + '</div>' +
+                '</div>' +
+                '<div class="n-tcard-ft">' + ft.join('') + '</div>';
+            card.querySelectorAll('button').forEach(function (b) {
+                if (b.dataset.use) {
+                    b.onclick = function () {
+                        NAV.confirm({ title: '切换主题', message: '确定启用主题「' + t.title + '」？前台将立即生效。', okText: '启用' }, function () {
+                            b.disabled = true;
+                            NAV.post(NAV.apiBase + '/themes.php', { action: 'switch_theme', current_theme: t.name }).then(function (r) {
+                                b.disabled = false;
+                                if (r && r.success) { NAV.toast(r.message || '已切换'); load(); }
+                                else NAV.toast((r && r.message) || '切换失败', 'error');
+                            }).catch(function () { b.disabled = false; });
+                        });
+                    };
+                }
+                if (b.dataset.set) {
+                    b.onclick = function () {
+                        location.href = NAV.base + '/embed.php?name=' + encodeURIComponent(t.name) + '&frame=' + encodeURIComponent('theme-' + t.name);
+                    };
+                }
+            });
+            grid.appendChild(card);
+        });
+    }
+
+    load();
+})();
+</script>

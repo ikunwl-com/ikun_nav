@@ -61,7 +61,7 @@ data/logs/
 
 | 频道名 | 插件 | 用途 |
 |--------|------|------|
-| `multiuser` | multiuser | 注册 / 登录 / 支付 / 短信 / 实名 |
+| `payment` | payment | 建单 / 支付通知 / 支付成功回调 |
 | `appcenter` | appcenter | 应用中心安装 / 升级 / 下载 |
 
 ### 安全风控频道

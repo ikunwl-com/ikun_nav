@@ -1,0 +1,144 @@
+<!-- admin-native · 分类管理 -->
+<div class="n-page-hd">
+    <h2>分类管理</h2>
+    <span class="n-tip">分类含站点数；删除受站点占用保护；支持拖拽式排序保存</span>
+</div>
+<div id="catList"></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var rows = [];
+
+    function iconSvg(name) { return NAV.icon(name || 'folder', 15); }
+
+    function editModal(cat) {
+        cat = cat || {};
+        var isEdit = !!cat.id;
+        NAV.modal({
+            title: isEdit ? '编辑分类' : '新增分类',
+            width: 520,
+            content: '' +
+            '<div class="n-field"><label class="n-label">分类名称<span class="n-req">*</span></label><input class="n-input" name="name" maxlength="50" value="' + NAV.esc(cat.name || '') + '" placeholder="如：开发工具"></div>' +
+            '<div class="n-field"><label class="n-label">Slug<span class="n-req">*</span> <small style="color:var(--n-text-3);font-weight:400">（URL 标识，小写字母/数字/连字符）</small></label><input class="n-input" name="slug" maxlength="50" value="' + NAV.esc(cat.slug || '') + '" placeholder="dev-tools"></div>' +
+            '<div class="n-field"><label class="n-label">图标（tabler 名称）</label><input class="n-input" name="icon" maxlength="50" value="' + NAV.esc(cat.icon || 'world') + '" placeholder="world / code / brand-github"></div>' +
+            '<div class="n-field"><label class="n-label">SEO 描述</label><textarea class="n-textarea" name="description" maxlength="200" placeholder="用于分类页 meta description（可留空）">' + NAV.esc(cat.seo_desc || '') + '</textarea></div>' +
+            '<div class="n-form-grid">' +
+                '<div class="n-field"><label class="n-label">排序值（越小越前）</label><input class="n-input" type="number" name="sort_order" value="' + (cat.sort_order != null ? cat.sort_order : 0) + '"></div>' +
+                '<div class="n-field"><label class="n-label">显示状态</label><select class="n-select" name="status"><option value="active"' + (cat.is_show === 0 ? '' : ' selected') + '>显示</option><option value="hidden"' + (cat.is_show === 0 ? ' selected' : '') + '>隐藏</option></select></div>' +
+            '</div>',
+            buttons: [
+                { text: '取消', onClick: function (c) { c(); } },
+                { text: '保存', class: 'n-btn-primary', onClick: function (close, body, btn) {
+                    var f = NAV.formData(body);
+                    if (!f.name.trim()) { NAV.toast('请填写分类名称', 'warn'); return; }
+                    if (!f.slug.trim()) { NAV.toast('请填写 Slug', 'warn'); return; }
+                    btn.disabled = true;
+                    if (isEdit) f.id = cat.id;
+                    NAV.post(NAV.apiBase + '/categories.php', Object.assign({ action: 'save' }, f)).then(function (r) {
+                        btn.disabled = false;
+                        if (r && r.success) { NAV.toast(r.message || '已保存'); close(); load(); }
+                        else NAV.toast((r && r.message) || '保存失败', 'error');
+                    }).catch(function () { btn.disabled = false; });
+                } }
+            ]
+        });
+    }
+
+    function saveSort() {
+        var orders = {};
+        rows.forEach(function (c) { orders[c.id] = c._sortVal; });
+        NAV.post(NAV.apiBase + '/categories.php', { action: 'sort', sort_orders: orders }).then(function (r) {
+            if (r && r.success) { NAV.toast(r.message || '排序已保存'); load(); }
+            else NAV.toast((r && r.message) || '保存失败', 'error');
+        });
+    }
+
+    var openNewOnLoad = false;
+    function load() {
+        var mount = document.getElementById('catList');
+        NAV.get(NAV.apiBase + '/categories.php', { action: 'list' }).then(function (r) {
+            if (!r || !r.success) { mount.innerHTML = '<div class="n-card"><div class="n-card-bd" style="color:var(--n-danger)">加载失败</div></div>'; return; }
+            rows = r.data || [];
+            render(rows, mount);
+            if (openNewOnLoad) {
+                openNewOnLoad = false;
+                mount.querySelector('[data-b=add]').click();
+            }
+        });
+    }
+
+    function render(list, mount) {
+        mount.innerHTML = '';
+        var card = NAV.el('div', 'n-card');
+        var bar = NAV.el('div', 'n-toolbar');
+        bar.innerHTML = '<button class="n-btn n-btn-primary" data-b="add">' + NAV.icon('plus', 14) + ' 新增分类</button>' +
+            '<span class="n-spacer"></span>' +
+            '<button class="n-btn" data-b="sort">' + NAV.icon('check', 14) + ' 保存排序</button>';
+        card.appendChild(bar);
+
+        var scroll = NAV.el('div', 'n-table-scroll');
+        var tb = NAV.el('table', 'n-table');
+        tb.innerHTML = '<thead><tr><th style="width:64px">ID</th><th>名称</th><th>Slug</th><th>图标</th><th style="width:90px">站点数</th><th style="width:90px">状态</th><th style="width:96px">排序</th><th style="width:150px">操作</th></tr></thead>';
+        var tbody = NAV.el('tbody');
+        if (!list.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="n-table-empty" style="padding:36px 0">暂无分类</td></tr>';
+        }
+        list.forEach(function (c) {
+            c._sortVal = c._sortVal != null ? c._sortVal : c.sort_order;
+            var tr = NAV.el('tr');
+            tr.innerHTML =
+                '<td>' + c.id + '</td>' +
+                '<td><span class="n-name">' + NAV.esc(c.name) + '</span></td>' +
+                '<td><code style="font-size:12.5px;color:var(--n-text-2)">' + NAV.esc(c.slug) + '</code></td>' +
+                '<td><span title="' + NAV.esc(c.icon) + '">' + iconSvg(c.icon) + '</span></td>' +
+                '<td>' + c.siteCount + '</td>' +
+                '<td>' + (c.is_show ? '<span class="n-badge n-badge-green">显示</span>' : '<span class="n-badge n-badge-gray">隐藏</span>') + '</td>' +
+                '<td><input class="n-input" type="number" data-sort="' + c.id + '" value="' + c._sortVal + '" style="height:26px;width:72px"></td>' +
+                '<td class="n-cell-nowrap"><button class="n-op" data-act="edit" data-id="' + c.id + '">编辑</button>' +
+                '<button class="n-op n-op-danger" data-act="del" data-id="' + c.id + '">删除</button></td>';
+            tbody.appendChild(tr);
+        });
+        tb.appendChild(tbody);
+        scroll.appendChild(tb);
+        card.appendChild(scroll);
+        mount.appendChild(card);
+
+        card.querySelector('[data-b=add]').onclick = function () { editModal(null); };
+        card.querySelector('[data-b=sort]').onclick = function () {
+            list.forEach(function (c) {
+                var inp = card.querySelector('[data-sort="' + c.id + '"]');
+                if (inp) c._sortVal = parseInt(inp.value, 10) || 0;
+            });
+            saveSort();
+        };
+        tbody.addEventListener('input', function (e) {
+            var t = e.target.closest('[data-sort]');
+            if (!t) return;
+            var c = list.find(function (x) { return x.id === parseInt(t.getAttribute('data-sort'), 10); });
+            if (c) c._sortVal = parseInt(t.value, 10) || 0;
+        });
+        tbody.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-act]');
+            if (!b) return;
+            var id = parseInt(b.getAttribute('data-id'), 10);
+            var cat = list.find(function (x) { return x.id === id; });
+            if (b.getAttribute('data-act') === 'edit') { editModal(cat); return; }
+            if (cat.siteCount > 0) { NAV.toast('该分类下有 ' + cat.siteCount + ' 个站点，请先移动后再删除', 'warn'); return; }
+            NAV.confirm({ title: '删除分类', message: '确定删除分类「' + cat.name + '」？', okText: '删除', danger: true }, function () {
+                NAV.post(NAV.apiBase + '/categories.php', { action: 'delete', id: id }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '已删除'); load(); }
+                    else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+        });
+    }
+
+    load();
+    var q = window.NAV_ROUTE_QUERY || '';
+    window.NAV_ROUTE_QUERY = '';
+    openNewOnLoad = /(?:^|&)new=1(?:&|$)/.test(q);
+})();
+</script>

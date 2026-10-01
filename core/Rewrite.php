@@ -173,7 +173,9 @@ class Rewrite
                 continue;
             }
             $val = $settings->get('url_format_' . $key);
-            if ($val) {
+            // 历史版本可能把空格式保存成 "\/"。除首页外它会劫持所有链接，
+            // 这里视为无效配置并使用路由声明的默认格式。
+            if ($val && ($key === 'home' || trim((string)$val, '/') !== '')) {
                 $cfg[$key] = $val;
             }
         }

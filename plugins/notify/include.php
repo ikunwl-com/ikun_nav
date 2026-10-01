@@ -619,7 +619,7 @@ Plugin::registerHook('site_submitted', function ($data) {
     $content .= "<tr><td style=\"padding:6px 0;color:#999;\">提交IP</td><td style=\"padding:6px 0;color:#333;\">" . htmlspecialchars($ip) . "</td></tr>";
     $content .= "</table>";
 
-    $adminUrl = (isset($_SERVER['REQUEST_SCHEME']) ? $_SERVER['REQUEST_SCHEME'] : 'https') . '://' . (isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : '') . '/admin/review.php';
+    $adminUrl = adminUrl('review.php');
     if ($status !== 'published') {
         $content .= "<p style=\"margin:20px 0 0 0;\"><a href=\"" . htmlspecialchars($adminUrl) . "\" style=\"display:inline-block;padding:10px 24px;background:#667eea;color:#fff;text-decoration:none;border-radius:6px;font-size:14px;\">前往审核</a></p>";
     }
@@ -739,5 +739,5 @@ Plugin::registerHook('site_rejected', function ($data) {
 
 // ========== 后台「基础设置」页快捷入口（设置页见 admin.php） ==========
 Plugin::registerHook('admin_settings_links', function () {
-    echo '<a class="settings-tab" href="/admin/plugin.php?p=notify"><i class="ti ti-mail"></i> 邮箱通知</a>';
+    echo '<a class="settings-tab" href="' . Security::eAttr(adminUrl('plugin.php?p=notify')) . '"><i class="ti ti-mail"></i> 邮箱通知</a>';
 });

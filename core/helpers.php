@@ -92,6 +92,16 @@ function setting(string $key, $default = null) {
 }
 
 /**
+ * 获取后台 URL，兼容自定义后台部署目录。
+ */
+if (!function_exists('adminUrl')) {
+    function adminUrl(string $path = ''): string {
+        $base = defined('PEAR_BASE') ? rtrim((string)PEAR_BASE, '/') : 'admin';
+        return $path === '' ? $base : $base . '/' . ltrim($path, '/');
+    }
+}
+
+/**
  * 获取站点URL（用于外部链接）
  */
 function getSiteUrl(string $path = ''): string {

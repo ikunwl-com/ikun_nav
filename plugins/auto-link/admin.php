@@ -29,7 +29,7 @@ if (isset($_GET['ok'])) {
 // ========== POST：保存友链收录设置 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        redirect('/admin/plugin.php?p=auto-link&err=' . urlencode('CSRF验证失败'));
+        redirect(adminUrl('plugin.php?p=auto-link&err=' . urlencode('CSRF验证失败')));
     }
 
     $action = $_POST['action'] ?? '';
@@ -43,9 +43,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (class_exists('Logger')) {
                 Logger::log('admin_setting', "修改友链收录设置 admin_id=" . (isset($_SESSION['admin_id']) ? $_SESSION['admin_id'] : '?') . " IP=" . Security::getClientIP());
             }
-            redirect('/admin/plugin.php?p=auto-link&ok=' . urlencode('友链收录设置已保存'));
+            redirect(adminUrl('plugin.php?p=auto-link&ok=' . urlencode('友链收录设置已保存')));
         } catch (\Exception $e) {
-            redirect('/admin/plugin.php?p=auto-link&err=' . urlencode('保存失败: ' . $e->getMessage()));
+            redirect(adminUrl('plugin.php?p=auto-link&err=' . urlencode('保存失败: ' . $e->getMessage())));
         }
     }
 }
@@ -75,7 +75,7 @@ if ($msg) { adminAlert($msg, $msgType); }
       </ul>
     </div>
 
-    <form method="POST" action="/admin/plugin.php?p=auto-link">
+    <form method="POST" action="<?= Security::eAttr(adminUrl('plugin.php?p=auto-link')) ?>">
       <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
       <input type="hidden" name="action" value="save_settings">
 

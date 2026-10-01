@@ -35,7 +35,7 @@ $adPositions = [
 // ========== POST：保存广告设置 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        redirect('/admin/plugin.php?p=ad&err=' . urlencode('CSRF验证失败'));
+        redirect(adminUrl('plugin.php?p=ad&err=' . urlencode('CSRF验证失败')));
     }
 
     $action = $_POST['action'] ?? '';
@@ -44,13 +44,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             foreach (array_keys($adPositions) as $pos) {
                 Plugin::setConfig('ad', $pos, Security::normalizeHtml($_POST['plugin_ad_' . $pos] ?? '', 10000));
+                Plugin::setConfig('ad', $pos . '_selector', Security::cleanString($_POST['plugin_ad_' . $pos . '_selector'] ?? '', 200));
             }
             if (class_exists('Logger')) {
                 Logger::log('admin_setting', "修改广告位设置 admin_id=" . (isset($_SESSION['admin_id']) ? $_SESSION['admin_id'] : '?') . " IP=" . Security::getClientIP());
             }
-            redirect('/admin/plugin.php?p=ad&ok=' . urlencode('广告设置已保存'));
+            redirect(adminUrl('plugin.php?p=ad&ok=' . urlencode('广告设置已保存')));
         } catch (\Exception $e) {
-            redirect('/admin/plugin.php?p=ad&err=' . urlencode('保存失败: ' . $e->getMessage()));
+            redirect(adminUrl('plugin.php?p=ad&err=' . urlencode('保存失败: ' . $e->getMessage())));
         }
     }
 }
@@ -65,7 +66,7 @@ if ($msg) { adminAlert($msg, $msgType); }
       共 <?= count($adPositions) ?> 个广告位，每个广告位填写 HTML 代码，留空则不显示。支持 HTML 和内联样式。
     </p>
 
-    <form method="POST" action="/admin/plugin.php?p=ad">
+    <form method="POST" action="<?= Security::eAttr(adminUrl('plugin.php?p=ad')) ?>">
       <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
       <input type="hidden" name="action" value="save_settings">
 
@@ -73,6 +74,8 @@ if ($msg) { adminAlert($msg, $msgType); }
       <div class="form-group">
         <label><?= Security::e($label) ?> <code style="font-size:11px;color:#999;"><?= Security::e($key) ?></code></label>
         <textarea name="plugin_ad_<?= Security::eAttr($key) ?>" class="form-textarea font-mono-sm" rows="3" placeholder="在此填写 HTML 广告代码"><?= Security::eTextarea(Plugin::config('ad', $key, '')) ?></textarea>
+        <input type="text" name="plugin_ad_<?= Security::eAttr($key) ?>_selector" class="form-input" value="<?= Security::eAttr(Plugin::config('ad', $key . '_selector', '')) ?>" placeholder="可选：CSS 选择器，如 .nav">
+        <div class="form-help">填写后广告会插入该选择器匹配到的第一个元素内；留空使用原有广告位。</div>
       </div>
       <?php endforeach; ?>
 

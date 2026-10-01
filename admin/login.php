@@ -1,161 +1,134 @@
 <?php
 /**
- * 后台登录页
+ * admin-native 登录页（手写皮肤）
+ *
+ * 服务端仅注入 CSRF Token、站点名、验证码开关；实际登录由 api/login.php 以 JSON 完成。
  */
-require_once __DIR__ . '/../core/bootstrap.php';
-
-// 获取站点名称
-$settingsModel = new SettingsModel();
-$siteName = $settingsModel->get('site_name', '管理后台');
+require_once __DIR__ . '/bootstrap.php';
 
 if (!isInstalled()) {
     redirect('/install/');
 }
 
-Security::initSession();
-
-// 已登录直接跳后台
-if (isset($_SESSION['admin_id'])) {
-    redirect('/admin/');
+if (isset($_SESSION['admin_id']) && !Security::isSessionExpired((int)setting('session_timeout', 3600))) {
+    redirect(PEAR_BASE . '/index.php');
 }
 
-$error = '';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $ip = Security::getClientIP();
-    $redirectErr = '';
-
-    // CSRF校验
-    if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        $redirectErr = '表单验证失败，请刷新页面重试';
-    } else {
-        $username = Security::cleanString($_POST['username'] ?? '', 50);
-        $password = $_POST['password'] ?? '';
-        $captcha = Security::cleanString($_POST['captcha'] ?? '', 10);
-
-        // 验证验证码（根据后台设置决定是否启用）
-        $captchaEnabled = setting('enable_captcha', '0') === '1';
-        if ($captchaEnabled && (empty($captcha) || strtolower($captcha) !== strtolower($_SESSION['admin_captcha'] ?? ''))) {
-            Logger::log('admin_auth', "登录失败 IP={$ip} 原因=验证码不正确");
-            $redirectErr = '验证码不正确';
-        } elseif (empty($username) || empty($password)) {
-            Logger::log('admin_auth', "登录失败 IP={$ip} 原因=用户名或密码为空");
-            $redirectErr = '请输入用户名和密码';
-        } else {
-            // 登录频率限制
-            if (!Security::rateLimit('admin_login_' . $ip, 5, 300)) {
-                Logger::log('admin_auth', "登录失败 IP={$ip} username=" . Security::cleanString($username) . " 原因=频率限制");
-                $redirectErr = '登录尝试过于频繁，请 5 分钟后再试';
-            } else {
-                $authModel = new AuthModel();
-                $admin = $authModel->verify($username, $password);
-
-                if ($admin) {
-                    // 登录成功
-                    Security::regenerateSession();
-                    $_SESSION['admin_id'] = (int)$admin['id'];
-                    $_SESSION['admin_username'] = $admin['username'];
-                    $_SESSION['admin_login_time'] = time();
-
-                    // 记录登录日志
-                    $authModel->logLogin((int)$admin['id'], $ip);
-                    Logger::log('admin_auth', "登录成功 admin_id=" . (int)$admin['id'] . " username=" . $admin['username'] . " IP={$ip}");
-
-                    // 清除验证码
-                    unset($_SESSION['admin_captcha']);
-
-                    // 跳转
-                    $redirect = $_SESSION['redirect_after_login'] ?? '/admin/';
-                    unset($_SESSION['redirect_after_login']);
-                    redirect($redirect);
-                } else {
-                    Logger::log('admin_auth', "登录失败 IP={$ip} username={$username} 原因=用户名或密码错误");
-                    $redirectErr = '用户名或密码错误';
-                }
-            }
-        }
-    }
-
-    // PRG：登录失败也跳转为 GET，防止刷新重复提交
-    unset($_SESSION['admin_captcha']);
-    redirect('/admin/login.php?err=' . urlencode($redirectErr));
-}
-
-// 验证码是否启用
+$siteName       = setting('site_name') ?: '懒人导航';
 $captchaEnabled = setting('enable_captcha', '0') === '1';
+$csrfToken      = Security::generateCSRFToken();
+$timeout        = isset($_GET['msg']) && $_GET['msg'] === 'timeout';
 
-// 仅在启用验证码时生成（captcha.php 负责实际图像生成，session 中存储验证码）
 if ($captchaEnabled) {
-    $captchaCode = '';
+    $code = '';
     $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     for ($i = 0; $i < 4; $i++) {
-        $captchaCode .= $chars[random_int(0, strlen($chars) - 1)];
+        $code .= $chars[random_int(0, strlen($chars) - 1)];
     }
-    $_SESSION['admin_captcha'] = $captchaCode;
+    $_SESSION['admin_captcha'] = $code;
 }
-
-// 从 URL 参数读取 PRG 消息
-$error = '';
-if (isset($_GET['err']) && $_GET['err'] !== '') {
-    $error = Security::cleanString($_GET['err'], 200);
-}
-
-$timeoutMsg = '';
-if (isset($_GET['msg']) && $_GET['msg'] === 'timeout') {
-    $timeoutMsg = '登录已过期，请重新登录';
-}
+$cssVer = @filemtime(__DIR__ . '/css/app.css') ?: time();
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<title>登录 - 管理后台</title>
-<link rel="stylesheet" href="/assets/css/tabler-icons.css">
-<link rel="stylesheet" href="/assets/css/admin.css">
+<title>登录 - <?= Security::e($siteName) ?> 管理后台</title>
+<link rel="stylesheet" href="<?= PEAR_BASE ?>/css/app.css?v=<?= $cssVer ?>">
+<script>if (window.self != window.top) { top.location.reload(); }</script>
 </head>
-<body class="login-page">
-
-<div class="login-card">
-  <div class="login-header">
-    <div class="icon"><i class="ti ti-compass"></i></div>
-    <h1><?= Security::e($siteName) ?> 管理后台</h1>
-    <p>请登录以继续</p>
-  </div>
-  <div class="login-body">
-    <?php if ($timeoutMsg): ?>
-    <div class="timeout-msg"><?= Security::e($timeoutMsg) ?></div>
-    <?php endif; ?>
-
-    <?php if ($error): ?>
-    <div class="error-msg"><i class="ti ti-alert-circle"></i> <?= Security::e($error) ?></div>
-    <?php endif; ?>
-
-    <form method="POST" autocomplete="off">
-      <input type="hidden" name="csrf_token" value="<?= Security::e(Security::generateCSRFToken()) ?>">
-      <div class="form-group">
-        <label>用户名</label>
-        <input type="text" class="form-input" name="username" required autocomplete="username" autofocus>
-      </div>
-      <div class="form-group">
-        <label>密码</label>
-        <input type="password" class="form-input" name="password" required autocomplete="current-password">
-      </div>
-      <?php if ($captchaEnabled): ?>
-      <div class="form-group">
-        <label>验证码</label>
-        <div class="captcha-row">
-          <input type="text" class="form-input" name="captcha" required autocomplete="off" maxlength="4" placeholder="输入验证码">
-          <img class="captcha-img" src="/admin/captcha.php" onclick="this.src='/admin/captcha.php?t='+Date.now()" title="点击刷新验证码" alt="验证码">
+<body>
+<div class="n-login">
+    <div class="n-login-card">
+        <div class="n-login-logo">
+            <span class="n-brand-dot" style="width:34px;height:34px;border-radius:9px;background:var(--n-primary);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;font-weight:700">导</span>
+            <b><?= Security::e($siteName) ?></b>
         </div>
-      </div>
-      <?php endif; ?>
-      <button type="submit" class="login-btn"><i class="ti ti-login"></i> 登录</button>
-    </form>
-    <div class="login-footer"><a href="/">← 返回前台</a></div>
-  </div>
+        <div class="n-login-sub">网址导航管理后台</div>
+        <?php if ($timeout): ?><div class="n-login-msg show">登录已过期，请重新登录</div><?php endif; ?>
+        <div class="n-login-msg" id="loginMsg"></div>
+        <form id="loginForm" autocomplete="off" onsubmit="return false">
+            <div class="n-field">
+                <label class="n-label" for="f-user">账户</label>
+                <input class="n-input" id="f-user" name="username" placeholder="请输入管理员账户" maxlength="50" autocomplete="username">
+            </div>
+            <div class="n-field">
+                <label class="n-label" for="f-pass">密码</label>
+                <input class="n-input" type="password" id="f-pass" name="password" placeholder="请输入登录密码" autocomplete="current-password">
+            </div>
+            <?php if ($captchaEnabled): ?>
+            <div class="n-field">
+                <label class="n-label" for="f-cap">验证码</label>
+                <div class="n-captcha-row">
+                    <input class="n-input" id="f-cap" name="captcha" placeholder="4 位验证码" maxlength="4" autocomplete="off">
+                    <img class="n-captcha-img" id="captchaImg" src="<?= PEAR_BASE ?>/captcha.php" alt="验证码" title="点击刷新">
+                </div>
+            </div>
+            <?php endif; ?>
+            <button class="n-btn n-btn-primary n-btn-lg n-btn-block" id="btnLogin" type="submit" style="margin-top:6px">登 录</button>
+        </form>
+        <div class="n-login-foot"><a href="/">← 返回前台首页</a></div>
+    </div>
 </div>
 
+<script>
+(function () {
+    var cfg = {
+        csrfToken: <?= json_encode($csrfToken) ?>,
+        captchaEnabled: <?= $captchaEnabled ? 'true' : 'false' ?>,
+        loginApi: <?= json_encode(PEAR_BASE . '/api/login.php') ?>,
+        captchaUrl: <?= json_encode(PEAR_BASE . '/captcha.php') ?>
+    };
+    var form = document.getElementById('loginForm');
+    var btn = document.getElementById('btnLogin');
+    var msg = document.getElementById('loginMsg');
+    var cap = document.getElementById('captchaImg');
+
+    function showErr(t) {
+        msg.textContent = t;
+        msg.classList.add('show');
+    }
+    function refreshCaptcha() {
+        if (cap) cap.src = cfg.captchaUrl + '?t=' + Date.now();
+    }
+    if (cap) cap.onclick = refreshCaptcha;
+
+    form.addEventListener('submit', function () {
+        var data = {
+            username: form.username.value.trim(),
+            password: form.password.value,
+            csrf_token: cfg.csrfToken
+        };
+        if (cfg.captchaEnabled) data.captcha = form.captcha.value.trim();
+        if (!data.username || !data.password) { showErr('请输入用户名和密码'); return; }
+        btn.disabled = true;
+        btn.textContent = '登录中…';
+        var body = new URLSearchParams(data).toString();
+        fetch(cfg.loginApi, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
+            body: body
+        }).then(function (r) { return r.json(); }).then(function (res) {
+            if (res && res.csrf_token) cfg.csrfToken = res.csrf_token;
+            if (res && res.success) {
+                location.href = res.redirect || '<?= PEAR_BASE ?>/index.php';
+                return;
+            }
+            showErr((res && res.message) || '登录失败，请重试');
+            if (res && res.refreshCaptcha) refreshCaptcha();
+            btn.disabled = false;
+            btn.textContent = '登 录';
+        }).catch(function () {
+            showErr('网络异常，请稍后重试');
+            btn.disabled = false;
+            btn.textContent = '登 录';
+        });
+    });
+    form.username.focus();
+})();
+</script>
 </body>
 </html>

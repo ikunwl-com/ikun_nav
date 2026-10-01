@@ -52,6 +52,7 @@ return [
         'plugin_wormhole_enable'             => '1',
         'plugin_wormhole_need_review'        => '0',
         'plugin_wormhole_fallback_category'  => '1',
+        'plugin_wormhole_mount_selector'     => '',
         'plugin_wormhole_rate_limit'         => '1',
     ],
 ];

@@ -29,7 +29,7 @@ $msgType = 'success';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken(isset($_POST['csrf_token']) ? $_POST['csrf_token'] : '')) {
-        redirect('/admin/plugin.php?p=notify&err=' . urlencode('CSRF验证失败'));
+        redirect(adminUrl('plugin.php?p=notify&err=' . urlencode('CSRF验证失败')));
     }
 
     $action = isset($_POST['action']) ? $_POST['action'] : '';
@@ -62,7 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (class_exists('Logger')) {
                 Logger::log('admin_setting', "修改邮箱通知设置 admin_id=" . (isset($_SESSION['admin_id']) ? $_SESSION['admin_id'] : '?') . " IP=" . Security::getClientIP());
             }
-            redirect('/admin/plugin.php?p=notify&ok=' . urlencode('邮箱通知配置已保存'));
+            redirect(adminUrl('plugin.php?p=notify&ok=' . urlencode('邮箱通知配置已保存')));
         } catch (\Exception $e) {
             $msg = '保存失败: ' . $e->getMessage();
             $msgType = 'error';
@@ -226,7 +226,7 @@ $typeLabels = [
 <div class="card" style="margin-bottom:20px;" id="notify-settings">
   <div class="card-header"><span class="card-title">SMTP 邮箱配置</span></div>
   <div style="padding:20px;">
-    <form method="POST" action="/admin/plugin.php?p=notify">
+    <form method="POST" action="<?= Security::eAttr(adminUrl('plugin.php?p=notify')) ?>">
       <input type="hidden" name="csrf_token" value="<?= Security::eAttr(isset($_SESSION['csrf_token']) ? $_SESSION['csrf_token'] : '') ?>">
       <input type="hidden" name="action" value="save_settings">
 
@@ -409,7 +409,7 @@ $typeLabels = [
       </select>
       <button type="submit" class="btn btn-sm"><i class="ti ti-filter"></i> 筛选</button>
       <?php if ($filterType || ($filterStatus !== '' && $filterStatus !== 'all')): ?>
-        <a href="/admin/plugin.php?p=notify" class="btn btn-sm">重置</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?p=notify')) ?>" class="btn btn-sm">重置</a>
       <?php endif; ?>
     </form>
   </div>
@@ -480,11 +480,11 @@ $typeLabels = [
       if ($filterStatus !== '' && $filterStatus !== 'all') $baseQs .= '&fstatus=' . urlencode($filterStatus);
       ?>
       <?php if ($page > 1): ?>
-        <a href="/admin/plugin.php?<?= $baseQs ?>&page=<?= $page - 1 ?>" class="btn btn-sm">&laquo; 上一页</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?' . $baseQs . '&page=' . ($page - 1))) ?>" class="btn btn-sm">&laquo; 上一页</a>
       <?php endif; ?>
       <span style="padding:4px 12px;line-height:28px;font-size:13px;color:#555;"><?= $page ?> / <?= $totalPages ?></span>
       <?php if ($page < $totalPages): ?>
-        <a href="/admin/plugin.php?<?= $baseQs ?>&page=<?= $page + 1 ?>" class="btn btn-sm">下一页 &raquo;</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?' . $baseQs . '&page=' . ($page + 1))) ?>" class="btn btn-sm">下一页 &raquo;</a>
       <?php endif; ?>
     </div>
     <?php endif; ?>

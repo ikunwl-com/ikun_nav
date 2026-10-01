@@ -1140,7 +1140,7 @@ if (Plugin::isEnabled('article')) {
     // 后台侧边栏钩子：注入文章管理入口
     Plugin::registerHook('admin_sidebar', function () {
         $cls = ($GLOBALS['currentPage'] ?? '') === 'article' ? 'active' : '';
-        echo '<a href="/admin/plugin.php?p=article" class="nav-item ' . $cls . '"><i class="ti ti-file-text"></i><span>文章管理</span></a>';
+        echo '<a href="' . Security::eAttr(adminUrl('plugin.php?p=article')) . '" class="nav-item ' . $cls . '"><i class="ti ti-file-text"></i><span>文章管理</span></a>';
     });
 
     // ========== 用户中心对接（multiuser 用户基座，契约见 plugins/multiuser/docs/EXTEND.md） ==========
@@ -1391,27 +1391,31 @@ if (Plugin::isEnabled('article')) {
         redirect(MultiUser::url('article_manage', [$ok ? 'ok' : 'err' => ($ok ? '文章已删除' : '删除失败，请稍后再试')]));
     }, 20);
 
-    // 前台侧边栏钩子：显示文章入口（与分类导航风格一致，class可配置）
-    Plugin::registerHook('sidebar_bottom', function () {
+    // 前台入口：配置选择器时由脚本移动到目标元素，否则沿用主题侧边栏钩子。
+    $articleEntry = static function (): string {
         $articleUrl = Rewrite::url('article_list');
         $articleModel = new ArticleModel();
         $articleCount = $articleModel->count('published');
         $btnClass = Plugin::config('article', 'btn_class', 'sidebar-item');
-        echo '<a href="' . Theme::eAttr($articleUrl) . '" class="' . Security::eAttr($btnClass) . '">';
-        echo '<i class="ti ti-article"></i>';
-        echo '<span>文章专栏</span>';
-        echo '<span class="count">' . $articleCount . '</span>';
-        echo '</a>';
+        $html = '<a href="' . Theme::eAttr($articleUrl) . '" class="' . Security::eAttr($btnClass) . '">'
+              . '<i class="ti ti-article"></i><span>文章专栏</span><span class="count">' . $articleCount . '</span></a>';
+        $selector = trim((string)Plugin::config('article', 'mount_selector', ''));
+        if ($selector === '') return $html;
+        return '<span class="plugin-mount-source plugin-article-entry" hidden>' . $html . '</span>'
+             . '<script>(function(){var s=' . json_encode($selector, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';try{var t=document.querySelector(s),e=document.querySelector(".plugin-article-entry");if(t&&e){t.appendChild(e.firstElementChild);e.remove();}}catch(x){}})();</script>';
+    };
+    Plugin::registerHook('sidebar_bottom', function () use ($articleEntry) {
+        if (trim((string)Plugin::config('article', 'mount_selector', '')) === '') echo $articleEntry();
+    });
+    Plugin::registerHook('before_footer', function () use ($articleEntry) {
+        if (trim((string)Plugin::config('article', 'mount_selector', '')) !== '') echo $articleEntry();
     });
 
     // 前台注入自定义 CSS
     Plugin::registerHook('before_footer', function () {
         $customCss = Plugin::config('article', 'custom_css', '');
         if (!empty($customCss)) {
-            echo '<style>' . "\n";
-            echo '/* 文章插件自定义 CSS */' . "\n";
-            echo $customCss . "\n";
-            echo '</style>' . "\n";
+            echo '<style>/* 文章插件自定义 CSS */' . "\n" . $customCss . "\n</style>\n";
         }
     });
 }

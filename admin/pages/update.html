@@ -1,0 +1,170 @@
+<!-- admin-native · 程序更新 -->
+<div class="n-page-hd">
+    <h2>程序更新</h2>
+    <span class="n-tip">检查 → 下载 → 安装（自动备份）；可随时回滚</span>
+</div>
+
+<div class="n-card" style="margin-bottom:14px">
+    <div class="n-card-bd" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">
+            <div style="font-size:13.5px;font-weight:600;color:var(--n-text)">更新后自检</div>
+            <div style="font-size:12.5px;color:var(--n-text-2);margin-top:3px">
+                每次更新后请执行一次自检：检测数据库表结构/字段/索引是否为最新，并清理多余表字段与冗余文件。
+            </div>
+        </div>
+        <button class="n-btn n-btn-primary" id="btnSelfCheck">开始自检</button>
+    </div>
+</div>
+
+<div class="n-card" style="margin-bottom:14px">
+    <div class="n-card-bd" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <span style="font-size:13.5px;color:var(--n-text-2)">当前版本</span>
+        <span class="n-version-badge" id="curVer">—</span>
+        <span class="n-spacer" style="flex:1"></span>
+        <button class="n-btn n-btn-primary" id="btnCheck" data-ic="refresh">检查更新</button>
+    </div>
+</div>
+
+<div class="n-card" style="margin-bottom:14px" id="upResult" hidden>
+    <div class="n-card-hd" id="upResultTitle">检查结果</div>
+    <div class="n-card-bd" id="upResultBody"></div>
+</div>
+
+<div class="n-card">
+    <div class="n-card-hd">备份记录 <small>安装前自动生成，保留最近 5 份</small>
+        <button class="n-btn n-btn-sm" id="btnReload" style="margin-left:auto">刷新</button>
+    </div>
+    <div class="n-card-bd" id="backupList">加载中…</div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var lastCheck = null;   // {version, changelog, currentVersion}
+
+    function setBusy(btn, on, text) {
+        if (on) { btn.dataset.old = btn.innerHTML; btn.disabled = true; btn.innerHTML = (text || '处理中…'); }
+        else { btn.disabled = false; if (btn.dataset.old) btn.innerHTML = btn.dataset.old; }
+    }
+
+    function post(action, extra) {
+        return NAV.post(NAV.apiBase + '/update.php', Object.assign({ action: action }, extra || {}));
+    }
+
+    function showResult(title, html, color) {
+        var box = document.getElementById('upResult');
+        box.hidden = false;
+        var t = document.getElementById('upResultTitle');
+        t.textContent = title;
+        if (color) t.style.color = color; else t.style.color = '';
+        document.getElementById('upResultBody').innerHTML = html;
+    }
+
+    function loadBackups() {
+        NAV.get(NAV.apiBase + '/update.php', { action: 'status' }).then(function (r) {
+            if (!r || !r.success) { document.getElementById('backupList').innerHTML = '<div class="n-empty">加载失败</div>'; return; }
+            document.getElementById('curVer').textContent = 'v' + r.currentVersion;
+            var bs = r.backups || [];
+            var el = document.getElementById('backupList');
+            if (!bs.length) { el.innerHTML = '<div class="n-empty">暂无备份</div>'; return; }
+            el.innerHTML = '<div class="n-table-scroll"><table class="n-table"><thead><tr><th>版本</th><th>备份时间</th><th>大小</th><th style="width:170px">操作</th></tr></thead><tbody>' +
+                bs.map(function (b) {
+                    return '<tr><td><span class="n-version-badge">v' + NAV.esc(b.version) + '</span></td><td>' + NAV.esc(b.time) + '</td><td>' + NAV.esc(b.size) + '</td>' +
+                        '<td class="n-cell-nowrap"><button class="n-op n-op-warm" data-rollback="' + NAV.esc(b.dir) + '">回滚</button>' +
+                        '<button class="n-op n-op-danger" data-del="' + NAV.esc(b.dir) + '">删除</button></td></tr>';
+                }).join('') + '</tbody></table></div>';
+        });
+    }
+
+    function syncUpdateBadge(hasUpdate) {
+        if (NAV.syncUpdateBadge) NAV.syncUpdateBadge(hasUpdate);
+    }
+
+    /* 检查更新 */
+    document.getElementById('btnCheck').onclick = function () {
+        var btn = this; setBusy(btn, true, '检查中…');
+        post('check').then(function (r) {
+            setBusy(btn, false);
+            if (!r || !r.success) { showResult('检查失败', '<span style="color:var(--n-danger)">' + NAV.esc((r && r.message) || '无法连接更新服务器') + '</span>'); return; }
+            syncUpdateBadge(!!r.has_update);
+            if (r.has_update) {
+                lastCheck = { version: r.version, changelog: r.changelog, currentVersion: r.currentVersion };
+                showResult('发现新版本',
+                    '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">v' + NAV.esc(r.currentVersion) +
+                    ' <span style="color:var(--n-text-3)">→</span> <span class="n-version-badge">v' + NAV.esc(r.version) + '</span></div>' +
+                    (r.changelog ? '<div class="n-log" style="max-height:160px">' + NAV.esc(r.changelog) + '</div>' : '') +
+                    '<div style="margin-top:12px;display:flex;gap:8px"><button class="n-btn n-btn-primary" id="btnDl">下载并安装</button></div>',
+                    'var(--n-primary)');
+                document.getElementById('btnDl').onclick = downloadAndInstall;
+            } else {
+                lastCheck = null;
+                showResult('已是最新版本', '<span style="color:var(--n-text-2)">当前 v' + NAV.esc(r.currentVersion) + ' 已是最新。</span>');
+            }
+        }).catch(function () { setBusy(btn, false); showResult('检查失败', '<span style="color:var(--n-danger)">网络异常</span>'); });
+    };
+
+    function downloadAndInstall() {
+        var btn = document.getElementById('btnDl');
+        if (!btn || !lastCheck) return;
+        setBusy(btn, true, '下载更新包…');
+        post('download').then(function (r) {
+            if (!r || !r.success) { setBusy(btn, false); showResult('下载失败', '<span style="color:var(--n-danger)">' + NAV.esc((r && r.message) || '未知错误') + '</span>'); return; }
+            btn.innerHTML = '安装中…';
+            return post('install', { file: r.file, version: r.version }).then(function (ir) {
+                setBusy(btn, false);
+                if (ir && ir.success) {
+                    showResult('安装完成', '<span style="color:var(--n-primary)">✓ 已更新到 v' + NAV.esc(lastCheck.version) + '。建议刷新后台以载入新版本。</span><div style="margin-top:10px"><button class="n-btn n-btn-sm" onclick="location.reload()">刷新页面</button></div>', 'var(--n-primary)');
+                    loadBackups();
+                } else {
+                    showResult('安装失败', '<span style="color:var(--n-danger)">' + NAV.esc((ir && ir.message) || '安装过程出错') + '</span><div style="margin-top:8px;font-size:12.5px;color:var(--n-text-3)">系统会在安装前自动备份；若站点异常，可在下方回滚。</div>');
+                }
+            });
+        }).catch(function () { setBusy(btn, false); showResult('操作失败', '<span style="color:var(--n-danger)">网络异常</span>'); });
+    }
+
+    /* 备份操作 */
+    document.getElementById('backupList').addEventListener('click', function (e) {
+        var t;
+        if ((t = e.target.closest('[data-rollback]'))) {
+            var bk = t.getAttribute('data-rollback');
+            NAV.confirm({ title: '回滚版本', message: '确定用备份「' + bk + '」覆盖当前程序？', hint: '回滚前当前版本也会被备份。', okText: '回滚', danger: true }, function () {
+                post('rollback', { backup: bk }).then(function (r) {
+                    if (r && r.success) { NAV.toast('回滚成功，正在刷新'); setTimeout(function () { location.reload(); }, 900); }
+                    else NAV.toast((r && r.message) || '回滚失败', 'error');
+                });
+            });
+        }
+        if ((t = e.target.closest('[data-del]'))) {
+            var d = t.getAttribute('data-del');
+            NAV.confirm({ title: '删除备份', message: '确定删除备份「' + d + '」？', okText: '删除', danger: true }, function () {
+                post('delete_backup', { backup: d }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '已删除'); loadBackups(); }
+                    else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+        }
+    });
+    /* 更新后自检：/install/upgrade_v2.php 需登录管理员，POST 会轮换会话 CSRF token。
+       新标签执行自检后本标签持有的 token 会失效，故返回本标签时主动重同步，避免下次保存 403。 */
+    var needResync = false;
+    document.getElementById('btnSelfCheck').onclick = function () {
+        window.open('/install/upgrade_v2.php', '_blank', 'noopener');
+        needResync = true;
+    };
+
+    function resyncOnReturn() {
+        if (!document.hidden && needResync) {
+            needResync = false;
+            NAV.resyncCsrf().then(function () { NAV.toast('自检令牌已同步'); }).catch(function () {});
+        }
+    }
+    window.addEventListener('focus', resyncOnReturn);
+    document.addEventListener('visibilitychange', resyncOnReturn);
+
+    document.getElementById('btnReload').onclick = loadBackups;
+
+    loadBackups();
+})();
+</script>

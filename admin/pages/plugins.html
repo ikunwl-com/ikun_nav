@@ -1,0 +1,73 @@
+<!-- admin-native · 插件管理 -->
+<div class="n-page-hd">
+    <h2>插件管理</h2>
+    <span class="n-tip">启用在前；卸载将删除数据表与配置，操作不可逆</span>
+</div>
+<div class="n-grid" id="plugGrid"><div class="n-card"><div class="n-card-bd n-empty">加载中…</div></div></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    function act(name, action, confirmOpts, cb) {
+        if (confirmOpts) {
+            NAV.confirm(confirmOpts, function () { doAct(name, action, cb); });
+        } else { doAct(name, action, cb); }
+    }
+    function doAct(name, action, cb) {
+        var body = { action: action, plugin_name: name };
+        if (action === 'plugin_uninstall') body.confirm = 'yes';
+        NAV.post(NAV.apiBase + '/plugins.php', body).then(function (r) {
+            if (r && r.success) { NAV.toast(r.message || '操作成功'); cb && cb(); load(); }
+            else NAV.toast((r && r.message) || '操作失败', 'error');
+        });
+    }
+
+    function render(list) {
+        var grid = document.getElementById('plugGrid');
+        grid.innerHTML = '';
+        if (!list.length) { grid.innerHTML = '<div class="n-card"><div class="n-card-bd n-empty">尚未安装任何插件</div></div>'; return; }
+        list.forEach(function (p) {
+            var card = NAV.el('div', 'n-tcard n-plcard');
+            var ft = [];
+            if ((p.hasAdmin || p.hasSettings) && p.enabled) ft.push('<button class="n-btn n-btn-sm" data-set>配置</button>');
+            ft.push(p.enabled
+                ? '<button class="n-btn n-btn-sm" data-disable>停用</button>'
+                : '<button class="n-btn n-btn-sm n-btn-primary" data-enable>启用</button>');
+            if (!p.builtin) ft.push('<button class="n-btn n-btn-sm n-btn-danger-soft" data-uninstall>卸载</button>');
+
+            card.innerHTML =
+                '<div class="n-tcard-bd">' +
+                '<div class="t">' + NAV.esc(p.title) +
+                    '<span class="n-badge ' + (p.enabled ? 'n-badge-green' : 'n-badge-gray') + '">' + (p.enabled ? '启用' : '停用') + '</span>' +
+                    (p.builtin ? '<span class="n-badge n-badge-blue">内置</span>' : '') + '</div>' +
+                '<div class="d">' + NAV.esc(p.description || '暂无描述') + '</div>' +
+                '<div class="m">v' + NAV.esc(p.version || '1.0') + (p.author ? ' · ' + NAV.esc(p.author) : '') + '</div>' +
+                '</div>' +
+                '<div class="n-tcard-ft">' + ft.join('') + '</div>';
+
+            if (card.querySelector('[data-enable]')) card.querySelector('[data-enable]').onclick = function () { act(p.name, 'plugin_enable'); };
+            if (card.querySelector('[data-disable]')) card.querySelector('[data-disable]').onclick = function () {
+                act(p.name, 'plugin_disable', { title: '停用插件', message: '停用「' + p.title + '」？前台相关功能将不可用，数据保留。', okText: '停用' });
+            };
+            if (card.querySelector('[data-uninstall]')) card.querySelector('[data-uninstall]').onclick = function () {
+                act(p.name, 'plugin_uninstall', { title: '卸载插件', message: '确定卸载「' + p.title + '」？', hint: (p.dbItems && p.dbItems.length ? '将删除数据表/字段/配置：' + p.dbItems.join('、') : '此操作不可恢复'), okText: '卸载', danger: true });
+            };
+            if (card.querySelector('[data-set]')) card.querySelector('[data-set]').onclick = function () {
+                if (p.hasAdmin) location.href = NAV.base + '/embed.php?p=' + encodeURIComponent(p.name) + '&frame=' + encodeURIComponent('plug-' + p.name);
+                else location.href = NAV.base + '/embed.php?settings=1&tab=' + encodeURIComponent(p.name);
+            };
+            grid.appendChild(card);
+        });
+    }
+
+    function load() {
+        NAV.get(NAV.apiBase + '/plugins.php', { action: 'list' }).then(function (r) {
+            if (!r || !r.success) { document.getElementById('plugGrid').innerHTML = '<div class="n-card"><div class="n-card-bd n-empty">加载失败</div></div>'; return; }
+            render(r.data || []);
+        });
+    }
+    load();
+})();
+</script>

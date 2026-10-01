@@ -1,0 +1,121 @@
+<!-- admin-native · 推荐管理 -->
+<div class="n-page-hd">
+    <h2>推荐管理</h2>
+    <span class="n-tip">按分类维护首页推荐位，可排序</span>
+</div>
+<div id="featWrap">
+    <div class="n-card" style="margin-bottom:14px">
+        <div class="n-toolbar" id="featCatBar"></div>
+    </div>
+    <div class="n-feat-cols">
+        <div class="n-card">
+            <div class="n-card-hd">当前推荐 <small>数字越小越靠前</small>
+                <button class="n-btn n-btn-sm n-btn-primary" id="featSave" style="margin-left:auto">保存排序</button>
+            </div>
+            <div class="n-card-bd" id="featList"></div>
+        </div>
+        <div class="n-card">
+            <div class="n-card-hd">可添加站点 <small>该分类下已发布且未推荐</small></div>
+            <div class="n-card-bd" id="featAvail"></div>
+        </div>
+    </div>
+</div>
+
+<style>
+.n-feat-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.n-feat-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--n-border); }
+.n-feat-row:last-child { border-bottom: none; }
+.n-feat-ord { width: 56px; height: 26px; text-align: center; }
+.n-feat-name { flex: 1; min-width: 0; }
+.n-feat-name b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-feat-name small { color: var(--n-text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.n-feat-adds { max-height: 420px; overflow: auto; }
+@media (max-width: 860px) { .n-feat-cols { grid-template-columns: 1fr; } }
+</style>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var curCat = 0;
+
+    function esc(r) { return NAV.esc(r); }
+
+    function rowHtml(s, kind) {
+        var ord = kind === 'featured'
+            ? '<input class="n-input n-feat-ord" type="number" data-ord="' + s.id + '" value="' + s.feature_order + '">'
+            : '';
+        var act = kind === 'featured'
+            ? '<button class="n-op n-op-danger" data-rm="' + s.id + '">移除</button>'
+            : '<button class="n-op" data-add="' + s.id + '">添加</button>';
+        var br = s.br_pc ? '<span class="n-badge n-badge-blue" style="margin-right:6px">PC ' + s.br_pc + '</span>' : '';
+        return '<div class="n-feat-row">' + ord +
+            '<span class="n-feat-name"><b>' + br + esc(s.name) + '</b><small>' + esc(s.domain || s.url) + '</small></span>' + act + '</div>';
+    }
+
+    function loadCat(catId) {
+        curCat = catId;
+        document.querySelectorAll('#featCatBar [data-cat]').forEach(function (b) {
+            b.classList.toggle('n-btn-primary', b.getAttribute('data-cat') === String(catId));
+        });
+        var listEl = document.getElementById('featList');
+        var availEl = document.getElementById('featAvail');
+        listEl.innerHTML = availEl.innerHTML = '<div class="n-empty">加载中…</div>';
+        NAV.get(NAV.apiBase + '/featured.php', { category_id: catId }).then(function (r) {
+            if (!r || !r.success) { listEl.innerHTML = '<div class="n-empty">' + esc((r && r.message) || '加载失败') + '</div>'; return; }
+            var f = r.featured || [], a = r.available || [];
+            listEl.innerHTML = f.length
+                ? f.map(function (s) { return rowHtml(s, 'featured'); }).join('')
+                : '<div class="n-empty">该分类暂无推荐</div>';
+            availEl.innerHTML = '<div class="n-feat-adds">' + (a.length
+                ? a.map(function (s) { return rowHtml(s, 'available'); }).join('')
+                : '<div class="n-empty">没有可添加的站点</div>') + '</div>';
+        });
+    }
+
+    document.getElementById('featSave').onclick = function () {
+        if (!curCat) return;
+        var orders = {};
+        document.querySelectorAll('#featList [data-ord]').forEach(function (i) {
+            orders[i.getAttribute('data-ord')] = parseInt(i.value, 10) || 0;
+        });
+        NAV.post(NAV.apiBase + '/featured.php', { action: 'reorder', category_id: curCat, orders: orders }).then(function (r) {
+            if (r && r.success) { NAV.toast(r.message || '排序已保存'); loadCat(curCat); }
+            else NAV.toast((r && r.message) || '保存失败', 'error');
+        });
+    };
+
+    document.getElementById('featList').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-rm]');
+        if (!b) return;
+        NAV.post(NAV.apiBase + '/featured.php', { action: 'remove', site_id: b.getAttribute('data-rm'), category_id: curCat }).then(function (r) {
+            if (r && r.success) { NAV.toast(r.message || '已移除'); loadCat(curCat); }
+            else NAV.toast((r && r.message) || '操作失败', 'error');
+        });
+    });
+    document.getElementById('featAvail').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-add]');
+        if (!b) return;
+        NAV.post(NAV.apiBase + '/featured.php', { action: 'add', site_id: b.getAttribute('data-add'), category_id: curCat }).then(function (r) {
+            if (r && r.success) { NAV.toast(r.message || '已添加'); loadCat(curCat); }
+            else NAV.toast((r && r.message) || '操作失败', 'error');
+        });
+    });
+
+    /* 分类按钮条 */
+    NAV.get(NAV.apiBase + '/categories.php', { action: 'list' }).then(function (r) {
+        var bar = document.getElementById('featCatBar');
+        var cats = (r && r.success && r.data) || [];
+        if (!cats.length) { bar.innerHTML = '<span class="n-empty">暂无分类</span>'; return; }
+        bar.innerHTML = cats.map(function (c, i) {
+            return '<button class="n-btn n-btn-sm' + (i === 0 ? ' n-btn-primary' : '') + '" data-cat="' + c.id + '">' + NAV.esc(c.name) + '</button>';
+        }).join('');
+        bar.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-cat]');
+            if (b) loadCat(parseInt(b.getAttribute('data-cat'), 10));
+        });
+        loadCat(parseInt(cats[0].id, 10));
+    });
+})();
+</script>

@@ -1,0 +1,161 @@
+<!-- admin-native · 操作日志（只读查看 data/logs/YYYYMMDD/{channel}.log） -->
+<div class="n-page-hd">
+    <h2>操作日志</h2>
+    <span class="n-tip">按天记录的系统运行与后台操作日志 · 只读</span>
+</div>
+
+<div class="n-card">
+    <div class="n-card-bd">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+            <select class="n-select" id="lgDate" style="width:auto;min-width:130px"></select>
+            <select class="n-select" id="lgChannel" style="width:auto;min-width:180px">
+                <option value="">全部频道</option>
+            </select>
+            <input class="n-input" id="lgKeyword" placeholder="关键字过滤…" style="width:auto;min-width:160px">
+            <button class="n-btn n-btn-primary" id="lgSearch">查询</button>
+            <button class="n-btn" id="lgReset">重置</button>
+            <span style="flex:1"></span>
+            <button class="n-btn n-btn-danger n-btn-sm" id="lgDelDay">删除当日全部日志</button>
+            <span style="font-size:12.5px;color:var(--n-text-3)" id="lgTotal"></span>
+        </div>
+        <div id="lgList">加载中…</div>
+        <div id="lgPager" style="display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:12px"></div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var GROUPS = null, DATES = [], TODAY = '';
+    var state = { date: '', channel: '', keyword: '', page: 1, limit: 50 };
+    var CHANNEL_LABEL = {};
+
+    function esc(s) { return NAV.esc(s == null ? '' : String(s)); }
+
+    function loadMeta() {
+        return NAV.get(NAV.apiBase + '/logs.php?action=channels').then(function (r) {
+            if (!r || !r.success) return;
+            GROUPS = r.data.groups || {};
+            DATES = r.data.dates || [];
+            TODAY = r.data.today || '';
+            state.date = state.date || TODAY;
+            // 日期下拉
+            var ds = document.getElementById('lgDate');
+            ds.innerHTML = DATES.map(function (d) {
+                return '<option value="' + d + '"' + (d === state.date ? ' selected' : '') + '>' +
+                    d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8) + '</option>';
+            }).join('') || '<option value="">（无日志）</option>';
+            // 频道下拉（分组 optgroup）
+            var cs = document.getElementById('lgChannel');
+            var h = '<option value="">全部频道</option>';
+            Object.keys(GROUPS).forEach(function (g) {
+                h += '<optgroup label="' + esc(g) + '">';
+                Object.keys(GROUPS[g]).forEach(function (ch) {
+                    CHANNEL_LABEL[ch] = GROUPS[g][ch];
+                    h += '<option value="' + esc(ch) + '"' + (ch === state.channel ? ' selected' : '') + '>' +
+                        esc(ch) + '（' + esc(GROUPS[g][ch]) + '）</option>';
+                });
+                h += '</optgroup>';
+            });
+            cs.innerHTML = h;
+        });
+    }
+
+    function channelColor(ch) {
+        if (/^security_|blacklist/.test(ch)) return 'var(--n-danger)';
+        if (/^admin_/.test(ch)) return 'var(--n-primary)';
+        if (/_error$/.test(ch)) return 'var(--n-danger)';
+        if (/^plugin/.test(ch)) return '#8b5cf6';
+        return 'var(--n-text-3)';
+    }
+
+    function render() {
+        NAV.get(NAV.apiBase + '/logs.php?action=list&date=' + encodeURIComponent(state.date) +
+            '&channel=' + encodeURIComponent(state.channel) +
+            '&keyword=' + encodeURIComponent(state.keyword) +
+            '&page=' + state.page + '&limit=' + state.limit).then(function (r) {
+            var el = document.getElementById('lgList');
+            if (!r || !r.success) { el.innerHTML = '<div class="n-empty" style="padding:30px;text-align:center;color:var(--n-text-3)">' + esc((r && r.message) || '加载失败') + '</div>'; return; }
+            var d = r.data;
+            DATES = d.dates || DATES; GROUPS = d.groups || GROUPS;
+            document.getElementById('lgTotal').textContent = '共 ' + d.total + ' 条' + (state.keyword ? '（已过滤）' : '');
+            if (!d.items.length) {
+                el.innerHTML = '<div class="n-empty" style="padding:40px 10px;text-align:center;color:var(--n-text-3)">' +
+                    NAV.icon('inbox', 30) + '<div style="margin-top:10px">该日期暂无日志记录</div></div>';
+                document.getElementById('lgPager').innerHTML = '';
+                return;
+            }
+            var h = '<div class="n-logview">';
+            d.items.forEach(function (it) {
+                h += '<div class="n-logview-row">' +
+                    '<span class="t">' + esc(it.time || '--:--:--') + '</span>' +
+                    '<span class="c" style="color:' + channelColor(it.channel) + '">' + esc(it.channel) + '</span>' +
+                    '<span class="m">' + esc(it.msg) + '</span>' +
+                    '<button type="button" class="n-logview-del" data-ch="' + esc(it.channel) + '" title="删除该频道日志文件">' + NAV.icon('trash', 13) + '</button>' +
+                    '</div>';
+            });
+            h += '</div>';
+            el.innerHTML = h;
+            // 分页
+            var pg = document.getElementById('lgPager');
+            if (d.pages > 1) {
+                var ph = '';
+                if (d.page > 1) ph += '<button class="n-btn n-btn-sm" data-pg="' + (d.page - 1) + '">上一页</button>';
+                ph += '<span style="font-size:12.5px;color:var(--n-text-3)">第 ' + d.page + ' / ' + d.pages + ' 页</span>';
+                if (d.page < d.pages) ph += '<button class="n-btn n-btn-sm" data-pg="' + (d.page + 1) + '">下一页</button>';
+                pg.innerHTML = ph;
+                pg.querySelectorAll('[data-pg]').forEach(function (b) {
+                    b.onclick = function () { state.page = parseInt(b.getAttribute('data-pg'), 10); render(); };
+                });
+            } else pg.innerHTML = '';
+        });
+    }
+
+    document.getElementById('lgSearch').onclick = function () {
+        state.date = document.getElementById('lgDate').value || TODAY;
+        state.channel = document.getElementById('lgChannel').value;
+        state.keyword = document.getElementById('lgKeyword').value.trim();
+        state.page = 1; render();
+    };
+    document.getElementById('lgReset').onclick = function () {
+        state = { date: TODAY, channel: '', keyword: '', page: 1, limit: 50 };
+        document.getElementById('lgKeyword').value = '';
+        loadMeta().then(render);
+    };
+    document.getElementById('lgKeyword').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') document.getElementById('lgSearch').click();
+    });
+
+    /* 删除日志：channel 为空 = 删当日全部；非空 = 删单个频道文件 */
+    function deleteLogs(date, channel, tipName) {
+        NAV.confirm({
+            title: '删除日志',
+            message: '确定删除 ' + tipName + ' 在 ' + date.slice(0, 4) + '-' + date.slice(4, 6) + '-' + date.slice(6, 8) + ' 的日志？删除后不可恢复。',
+            okText: '删除', danger: true
+        }, function () {
+            NAV.post(NAV.apiBase + '/logs.php', { action: 'delete', date: date, channel: channel }).then(function (r) {
+                if (r && r.success) {
+                    NAV.toast(r.message || '已删除');
+                    loadMeta().then(render);
+                } else NAV.toast((r && r.message) || '删除失败', 'error');
+            });
+        });
+    }
+    document.getElementById('lgDelDay').onclick = function () {
+        var d = document.getElementById('lgDate').value || TODAY;
+        deleteLogs(d, '', '全部频道');
+    };
+    /* 行内删除：事件代理（列表会重渲染） */
+    document.getElementById('lgList').addEventListener('click', function (e) {
+        var b = e.target.closest('.n-logview-del');
+        if (!b) return;
+        var ch = b.getAttribute('data-ch');
+        var d = document.getElementById('lgDate').value || TODAY;
+        deleteLogs(d, ch, '频道「' + ch + '」');
+    });
+
+    loadMeta().then(render);
+})();
+</script>

@@ -60,8 +60,9 @@
 
 **后台 / 接口 / 日志**：`admin_sidebar` `admin_settings_links` `api_routes` `api_plugin_guards` `log_channels`
 
-> 注：`mu_*` 那一批**不在承诺范围内**——它们是 multiuser 插件自己的扩展口子，
-> 该插件停用即全部失效，跨插件依赖请自行做降级。
+> 注：`payment_*` 那一批**不在承诺范围内**——它们是支付中心（payment）插件自己的扩展口子，
+> 该插件停用即全部失效，跨插件依赖请自行做降级（先 `class_exists('Payment') && Payment::enabled()` 再调用）。
+> 旧的 `mu_*` 系列随 multiuser 插件下线（2026-10-01）已移除。
 
 ### 主题与模板（Theme）
 
@@ -149,7 +150,7 @@ SitemapModel::absoluteUrl(string $relativeUrl): string;   // 相对 URL → 绝�
 - 核心类里没列进本文的其他 public 方法（可能随重构改名）
 - 核心数据库表结构（`sites`、`categories` 等）—— 要加字段请走 `schema.php` 的 `columns`，不要直接 ALTER TABLE
 - `templates/default/` 内的模板文件名与结构 —— 主题属于主题作者，不属于你
-- 另一个插件内部的类、函数、配置（如 `ArticleModel`、`MultiUser`）── 跨插件依赖请在文档里写明，并做存在性判断
+- 另一个插件内部的类、函数、配置（如 `ArticleModel`、`Payment`）── 跨插件依赖请在文档里写明，并做存在性判断
 
 ---
 

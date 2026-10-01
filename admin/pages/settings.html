@@ -1,0 +1,544 @@
+<!-- admin-native · 基础设置（核心：基础信息 / 收录 / 伪静态 / 网站地图 / 黑名单 / 日志 / 修改密码）
+     广告位 / 友链收录 / 邮箱通知等插件设置走侧边栏「扩展设置」（embed.php?settings=1，插件钩子承载） -->
+<div class="n-page-hd">
+    <h2>基础设置</h2>
+    <span class="n-tip">站点信息 · 收录 · 伪静态 · 网站地图 · 黑名单 · 日志 · 修改密码</span>
+</div>
+
+<div class="n-card">
+    <div class="n-tabs" style="padding:0 16px;border-bottom:1px solid var(--n-border)">
+        <button class="n-tab on" data-tab="general">基础信息</button>
+        <button class="n-tab" data-tab="submit">收录设置</button>
+        <button class="n-tab" data-tab="rewrite">伪静态设置</button>
+        <button class="n-tab" data-tab="sitemap">网站地图</button>
+        <button class="n-tab" data-tab="blacklist">黑名单</button>
+        <button class="n-tab" data-tab="log">日志设置</button>
+        <button class="n-tab" data-tab="password">修改密码</button>
+    </div>
+    <div class="n-card-bd">
+        <div class="n-tabpane on" data-pane="general">
+            <div class="n-sec-title">站点信息</div>
+            <div id="genForm"></div>
+            <button class="n-btn n-btn-primary" id="saveGeneral">保存基础设置</button>
+        </div>
+        <div class="n-tabpane" data-pane="submit">
+            <div id="submitForm">加载中…</div>
+        </div>
+        <div class="n-tabpane" data-pane="rewrite">
+            <div id="rewriteForm">加载中…</div>
+        </div>
+        <div class="n-tabpane" data-pane="sitemap">
+            <div id="sitemapPane">加载中…</div>
+        </div>
+        <div class="n-tabpane" data-pane="blacklist">
+            <div id="blPane">加载中…</div>
+        </div>
+        <div class="n-tabpane" data-pane="log">
+            <div id="logForm"></div>
+            <button class="n-btn n-btn-primary" id="saveLog">保存日志设置</button>
+        </div>
+        <div class="n-tabpane" data-pane="password">
+            <div class="n-sec-title">修改管理员密码</div>
+            <div class="n-form-grid">
+                <div class="n-field"><label class="n-label">原密码</label><input class="n-input" type="password" id="oldPassword" autocomplete="current-password"></div>
+                <div class="n-field"><label class="n-label">新密码</label><input class="n-input" type="password" id="newPassword" autocomplete="new-password" placeholder="至少8位，含字母和数字"></div>
+                <div class="n-field"><label class="n-label">确认新密码</label><input class="n-input" type="password" id="confirmPassword" autocomplete="new-password"></div>
+            </div>
+            <button class="n-btn n-btn-primary" id="savePassword">修改密码</button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var D = null;   // 缓存设置数据
+
+    /* 收集表单：文本/下拉/文本域取 value；checkbox 仅在「勾选」时带上键（匹配后端 isset 语义） */
+    function collectWithFlags(root) {
+        var out = {};
+        root.querySelectorAll('input[name],select[name],textarea[name]').forEach(function (i) {
+            if (i.type === 'checkbox') { if (i.checked) out[i.name] = '1'; }
+            else if (i.type === 'radio') { if (i.checked) out[i.name] = i.value; }
+            else out[i.name] = i.value;
+        });
+        return out;
+    }
+
+    function esc(s) { return NAV.esc(s == null ? '' : String(s)); }
+
+    function fieldText(k, label, ph, full, hint) {
+        return '<div class="n-field' + (full ? ' n-full' : '') + '"><label class="n-label">' + label +
+            (hint ? ' <small style="color:var(--n-text-3);font-weight:400">' + hint + '</small>' : '') +
+            '</label><input class="n-input" name="' + k + '" placeholder="' + (ph || '') + '"></div>';
+    }
+
+    function switchRow(k, title, desc, on) {
+        return '<div class="n-switch-row"><div><div class="t">' + title + '</div>' +
+            (desc ? '<div class="d">' + desc + '</div>' : '') + '</div>' +
+            '<label class="n-switch"><input type="checkbox" name="' + k + '"' + (on ? ' checked' : '') + '><i></i></label></div>';
+    }
+
+    function render() {
+        var d = D;
+        /* 基础信息 */
+        var g = '<div class="n-form-grid">' +
+            fieldText('site_name', '站点名称', '懒人导航', false) +
+            fieldText('site_url', '站点 URL', 'https://your-site.com', false) +
+            fieldText('site_slogan', '站点副标题 / Slogan', '', true) +
+            fieldText('seo_title', 'SEO 标题', '', false) +
+            fieldText('seo_keywords', 'SEO 关键词', '逗号分隔', false) +
+            '<div class="n-field n-full"><label class="n-label">SEO 描述</label><textarea class="n-textarea" name="seo_description" maxlength="300"></textarea></div>' +
+            '<div class="n-field n-full"><label class="n-label">页脚文字 <small style="color:var(--n-text-3);font-weight:400">（允许简单 HTML）</small></label><textarea class="n-textarea" name="site_footer"></textarea></div>' +
+            fieldText('home_featured_count', '首页推荐站点数', '6', false) +
+            fieldText('home_category_count', '首页展示分类数', '11', false) +
+            fieldText('home_per_category', '每分类展示站点数', '12', false) +
+            fieldText('default_per_page', '前台每页站点数', '12', false) +
+            fieldText('session_timeout', '后台会话超时（秒）', '3600', false) +
+            '</div>' +
+            '<div style="margin-top:6px">' +
+            switchRow('enable_captcha', '登录验证码', '后台登录需要输入图形验证码', d.enable_captcha) +
+            switchRow('debug_mode', '调试模式', '开启后显示详细错误信息，生产环境建议关闭', d.debug_mode) +
+            '</div>';
+        var genForm = document.getElementById('genForm');
+        genForm.innerHTML = g;
+        var set = function (n, v) { var e = genForm.querySelector('[name=' + n + ']'); if (e) e.value = v || ''; };
+        set('site_name', d.site_name); set('site_url', d.site_url); set('site_slogan', d.site_slogan);
+        set('seo_title', d.seo_title); set('seo_keywords', d.seo_keywords); set('seo_description', d.seo_description);
+        set('site_footer', d.site_footer);
+        set('home_featured_count', d.home_featured_count); set('home_category_count', d.home_category_count); set('home_per_category', d.home_per_category);
+        set('default_per_page', d.default_per_page); set('session_timeout', d.session_timeout);
+
+        /* 日志设置 */
+        var l = '<div class="n-sec-title">日志总开关</div>' +
+            switchRow('log_global', '启用系统日志', '关闭后将不再写入任何日志频道', d.log_global) +
+            '<div style="margin:6px 0 14px;color:var(--n-text-3);font-size:12px">日志文件位于 <code data-path="log"></code></div>';
+        (d.logGroups || []).forEach(function (grp) {
+            l += '<div class="n-log-group"><div class="g">' + NAV.esc(grp.title) + '</div><div class="n-log-channels">';
+            grp.channels.forEach(function (ch) {
+                l += '<label class="n-check" style="padding:5px 0"><input type="checkbox" name="log_' + ch.key + '"' + (ch.on ? ' checked' : '') + '><span>' + NAV.esc(ch.label) + '</span></label>';
+            });
+            l += '</div></div>';
+        });
+        var logForm = document.getElementById('logForm');
+        logForm.innerHTML = l;
+        logForm.querySelector('[data-path=log]').textContent = '/data/logs/';
+
+        /* 核心 Tab：收录 / 伪静态 / 网站地图 立即渲染（纯数据，无额外请求）；
+           黑名单含远程表格，首次切到该 Tab 时再渲染（见 Tab 切换处理） */
+        renderSubmit();
+        renderRewrite();
+        renderSitemap();
+        if (blLoaded) { blTable = null; renderBlacklist(); }
+    }
+
+    /* ================= 收录设置 ================= */
+    function renderSubmit() {
+        var d = D.submit || {};
+        var cats = D.cats || [];
+        var selIds = d.submit_category_ids || [];
+        var el = document.getElementById('submitForm');
+        var h = '<div class="n-sec-title">收录开关</div>' +
+            '<div style="margin-bottom:8px">' +
+            switchRow('enable_submit', '允许用户提交站点', '前台开放站点提交入口', d.enable_submit) +
+            switchRow('need_review', '提交后需要审核', '开启后需管理员审核通过才会显示；关闭则直接发布', d.need_review) +
+            switchRow('show_weight', '前台显示站点权重', '显示 BR 权重徽标', d.show_weight) +
+            switchRow('submit_dedup', '禁止重复域名提交', '同域名已存在「已发布 / 待审核」记录时拦截（提交、开放 API、后台新增/编辑均生效）', d.submit_dedup) +
+            '</div>' +
+            '<div class="n-sec-title">收录分类</div>' +
+            '<div style="margin:2px 0 10px;color:var(--n-text-3);font-size:12px">勾选允许收录的导航分类，前台提交表单只显示这些分类；全部不勾 = 不限分类。</div>' +
+            '<div class="n-check-grid" id="submitCatGroup" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:14px">';
+        cats.forEach(function (c) {
+            var on = selIds.indexOf(c.id) !== -1;
+            h += '<label class="n-check" style="padding:10px 12px;background:var(--n-soft);border:1px solid var(--n-border);border-radius:8px">' +
+                '<input type="checkbox" name="submit_category_ids[]" value="' + c.id + '"' + (on ? ' checked' : '') + '>' +
+                '<span style="flex:1">' + esc(c.name) + '</span>' +
+                '<span style="color:var(--n-text-3);font-size:12px">(' + c.site_count + ')</span></label>';
+        });
+        if (!cats.length) h += '<div style="color:var(--n-text-3);font-size:13px">暂无分类，请先到「分类管理」创建。</div>';
+        h += '</div>' +
+            '<div class="n-form-grid">' +
+            '<div class="n-field"><label class="n-label">默认提交分类</label><select class="n-select" name="submit_default_category" id="submitDefCat"></select>' +
+            '<div class="n-field-hint">在已勾选的收录分类里指定默认项，前台提交表单自动选中</div></div>' +
+            '<div class="n-field"><label class="n-label">强制要求选择分类</label>' +
+            switchRow('submit_require_category', '未选分类不允许提交', '关闭后分类变为可选项', d.submit_require_category) + '</div>' +
+            '<div class="n-field"><label class="n-label">提交站点频率限制（每 X 分钟 1 次）</label><input class="n-input" type="number" name="submit_rate_limit" min="0" max="1440" value="' + (d.submit_rate_limit != null ? d.submit_rate_limit : 5) + '">' +
+            '<div class="n-field-hint">每个 IP 每 X 分钟最多提交 1 次，0 = 不限制</div></div>' +
+            '<div class="n-field"><label class="n-label">TDK 获取频率限制（次 / 分钟）</label><input class="n-input" type="number" name="submit_tdk_rate_limit" min="0" max="200" value="' + (d.submit_tdk_rate_limit != null ? d.submit_tdk_rate_limit : 10) + '">' +
+            '<div class="n-field-hint">每个 IP 每分钟最多获取 TDK 次数，0 = 不限制</div></div>' +
+            '<div class="n-field n-full"><label class="n-label">5118 API Key <small style="color:var(--n-text-3);font-weight:400">（权重查询）</small></label>' +
+            '<input class="n-input" name="api_key_5118" value="' + esc(d.api_key_5118) + '" placeholder="留空则权重显示为 0">' +
+            '<div class="n-field-hint">用于自动抓取百度 PC / 移动权重（BR）</div></div>' +
+            '<div class="n-field n-full"><label class="n-label">收录规则 <small style="color:var(--n-text-3);font-weight:400">（支持 HTML）</small></label>' +
+            '<textarea class="n-textarea" name="submit_rules" rows="8" placeholder="显示在提交页表单上方，可直接写 HTML 标签，留空则显示默认规则">' + esc(d.submit_rules) + '</textarea>' +
+            '<div class="n-field-hint">填写的是原始 HTML 源码，保存后原样保留。想让标签在前台当文字显示，把尖括号写成实体（如 &amp;lt;a&amp;gt;）。</div></div>' +
+            '</div>' +
+            '<button class="n-btn n-btn-primary" id="saveSubmit">保存收录设置</button>';
+        el.innerHTML = h;
+
+        // 默认提交分类下拉：仅列出已勾选的收录分类（全部不勾 = 不限，则列出全部）
+        var defSel = document.getElementById('submitDefCat');
+        var defVal = d.submit_default_category || 0;
+        var opts = '<option value="0"' + (defVal === 0 ? ' selected' : '') + '>不指定（用户自由选择）</option>';
+        cats.forEach(function (c) {
+            if (selIds.length && selIds.indexOf(c.id) === -1) return;
+            opts += '<option value="' + c.id + '"' + (defVal === c.id ? ' selected' : '') + '>' + esc(c.name) + '（' + c.site_count + ' 站）</option>';
+        });
+        defSel.innerHTML = opts;
+
+        document.getElementById('saveSubmit').onclick = function () {
+            var b = collectSubmitForm(el);
+            b.action = 'save_submit';
+            var btn = this; btn.disabled = true;
+            NAV.post(NAV.apiBase + '/settings.php', b).then(function (r) {
+                btn.disabled = false;
+                if (r && r.success) { NAV.toast(r.message || '已保存'); load(); }
+                else NAV.toast((r && r.message) || '保存失败', 'error');
+            }).catch(function () { btn.disabled = false; NAV.toast('请求失败', 'error'); });
+        };
+    }
+
+    /* 收录表单收集：复选框数组 submit_category_ids[] 需收集全部勾选项 */
+    function collectSubmitForm(root) {
+        var out = collectWithFlags(root);
+        var ids = [];
+        root.querySelectorAll('input[name="submit_category_ids[]"]:checked').forEach(function (i) { ids.push(i.value); });
+        delete out['submit_category_ids[]'];
+        out['submit_category_ids'] = ids;
+        return out;
+    }
+
+    /* ================= 伪静态设置 ================= */
+    function renderRewrite() {
+        var d = D.rewrite || {};
+        var el = document.getElementById('rewriteForm');
+        function itemRow(it) {
+            return '<div class="n-field"><label class="n-label">' + esc(it.label) + '</label>' +
+                '<input class="n-input" style="font-family:Consolas,Monaco,monospace" name="url_format_' + esc(it.key) + '" value="' + esc(it.value) + '" placeholder="默认：' + esc(it.default) + '">' +
+                (it.placeholders ? '<div class="n-field-hint">可用变量：' + esc(it.placeholders) + '</div>' : '') + '</div>';
+        }
+        var h = '<div class="n-sec-title">URL 模式</div>' +
+            '<div style="display:flex;gap:20px;flex-wrap:wrap;margin:6px 0 8px">' +
+            '<label class="n-check"><input type="radio" name="rewrite_mode" value="dynamic"' + (d.mode === 'dynamic' ? ' checked' : '') + '><span><b>动态模式</b></span></label>' +
+            '<label class="n-check"><input type="radio" name="rewrite_mode" value="rewrite"' + (d.mode !== 'dynamic' ? ' checked' : '') + '><span><b>伪静态模式</b></span></label>' +
+            '</div>' +
+            '<div class="n-field-hint" style="margin-bottom:14px">动态模式使用 URL 参数（/?route=category&amp;slug=xxx），伪静态模式使用友好 URL（/category/xxx/，需服务器支持重写）</div>' +
+            '<div id="rewriteUrlFields"' + (d.mode === 'dynamic' ? ' style="display:none"' : '') + '>' +
+            '<div class="n-sec-title">URL 格式 <small style="color:var(--n-text-3);font-weight:400">留空使用默认格式</small></div>' +
+            '<details class="n-rwgroup" open><summary>核心页面（' + (d.coreItems || []).length + ' 项）</summary><div class="n-form-grid">';
+        (d.coreItems || []).forEach(function (it) { h += itemRow(it); });
+        h += '</div></details>';
+        Object.keys(d.pluginGroups || {}).forEach(function (g) {
+            var items = d.pluginGroups[g];
+            h += '<details class="n-rwgroup"><summary>' + esc(g) + '（插件，' + items.length + ' 项）</summary><div class="n-form-grid">';
+            items.forEach(function (it) { h += itemRow(it); });
+            h += '</div></details>';
+        });
+        h += '</div>' +
+            '<div id="rewriteServerRules"' + (d.mode === 'dynamic' ? ' style="display:none"' : '') + '>' +
+            '<div class="n-sec-title">服务器重写规则 <small style="color:var(--n-text-3);font-weight:400">按服务器类型复制到配置文件</small></div>' +
+            '<div class="n-field"><label class="n-label">Apache (.htaccess) <button type="button" class="n-btn n-btn-xs" data-copy="htaccessCode">复制</button></label>' +
+            '<pre class="n-code" id="htaccessCode"></pre></div>' +
+            '<div class="n-field"><label class="n-label">Nginx (server 块) <button type="button" class="n-btn n-btn-xs" data-copy="nginxCode">复制</button></label>' +
+            '<pre class="n-code" id="nginxCode"></pre></div>' +
+            '</div>' +
+            '<button class="n-btn n-btn-primary" id="saveRewrite" style="margin-top:14px">保存伪静态设置</button>';
+        el.innerHTML = h;
+        document.getElementById('htaccessCode').textContent = d.htaccess || '';
+        document.getElementById('nginxCode').textContent = d.nginx || '';
+
+        // 模式切换显隐
+        function toggleMode() {
+            var dyn = el.querySelector('input[name=rewrite_mode]:checked').value === 'dynamic';
+            document.getElementById('rewriteUrlFields').style.display = dyn ? 'none' : '';
+            document.getElementById('rewriteServerRules').style.display = dyn ? 'none' : '';
+        }
+        el.querySelectorAll('input[name=rewrite_mode]').forEach(function (r) { r.onchange = toggleMode; });
+
+        // 复制按钮
+        el.querySelectorAll('[data-copy]').forEach(function (btn) {
+            btn.onclick = function () {
+                var pre = document.getElementById(btn.getAttribute('data-copy'));
+                var text = pre.textContent || '';
+                var done = function () { var o = btn.textContent; btn.textContent = '已复制'; setTimeout(function () { btn.textContent = o; }, 1500); };
+                if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done);
+                else { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); done(); }
+            };
+        });
+
+        document.getElementById('saveRewrite').onclick = function () {
+            var b = collectWithFlags(el);
+            b.action = 'save_rewrite';
+            var btn = this; btn.disabled = true;
+            NAV.post(NAV.apiBase + '/settings.php', b).then(function (r) {
+                btn.disabled = false;
+                if (r && r.success) { NAV.toast(r.message || '已保存'); load(); }
+                else NAV.toast((r && r.message) || '保存失败', 'error');
+            }).catch(function () { btn.disabled = false; NAV.toast('请求失败', 'error'); });
+        };
+    }
+
+    /* ================= 网站地图 ================= */
+    function renderSitemap() {
+        var d = D.sitemap || {};
+        var s = d.status || {};
+        var el = document.getElementById('sitemapPane');
+        function row(k, v) {
+            return '<tr><td style="padding:9px 12px;border:1px solid var(--n-border);width:180px;background:var(--n-soft)"><b>' + k + '</b></td>' +
+                '<td style="padding:9px 12px;border:1px solid var(--n-border)">' + v + '</td></tr>';
+        }
+        var h = '<div class="n-sec-title">当前状态</div>' +
+            '<table style="width:100%;border-collapse:collapse;margin-bottom:16px"><tbody>' +
+            row('Sitemap 地址', '<a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.url) + '</a>') +
+            row('robots.txt 地址', '<a href="' + esc(d.robots) + '" target="_blank" rel="noopener">' + esc(d.robots) + '</a>') +
+            row('是否已生成', s.exists ? '<span style="color:var(--n-success)">已生成</span>' : '<span style="color:var(--n-warm)">未生成</span>');
+        if (s.exists) {
+            h += row('URL 数量', (s.url_count || 0) + ' 个') +
+                row('上次生成时间', esc(s.last_generated)) +
+                row('文件大小', (Math.round((s.file_size || 0) / 1024 * 100) / 100) + ' KB') +
+                row('缓存有效期', ((s.cache_ttl || 0) / 3600) + ' 小时（过期后自动重新生成）');
+            if (s.is_index) h += row('模式', '分片模式（URL 数量超过 50000，已自动拆分）');
+        }
+        h += '</tbody></table>' +
+            '<button class="n-btn n-btn-primary" id="genSitemap"><i data-icon="refresh"></i> 立即重新生成</button>' +
+            '<div class="n-tip-box" style="background:var(--n-soft);border:1px solid var(--n-border);border-radius:8px;padding:12px 14px;margin-top:16px;font-size:13px;line-height:1.9;color:var(--n-text-2)">' +
+            '<b>Sitemap 说明</b><ul style="margin:4px 0 0;padding-left:18px">' +
+            '<li>自动收录所有<strong>已发布</strong>的站点详情页、分类页（含分页）、首页等 URL</li>' +
+            '<li>缓存有效期 6 小时，过期后访问 <code>/sitemap.xml</code> 会自动重新生成</li>' +
+            '<li>支持伪静态模式：URL 格式根据当前伪静态设置自动适配</li>' +
+            '<li><code>robots.txt</code> 会自动包含 Sitemap 声明，引导搜索引擎抓取</li>' +
+            '<li>URL 数量超过 50000 时自动启用分片模式（sitemap-index.xml + 多个分片）</li></ul></div>';
+        el.innerHTML = h;
+        NAV.paintIcons(el);
+        document.getElementById('genSitemap').onclick = function () {
+            var btn = this;
+            NAV.confirm({ title: '重新生成 Sitemap', message: '确定要立即重新生成 Sitemap 吗？', okText: '生成' }, function () {
+                btn.disabled = true;
+                NAV.post(NAV.apiBase + '/settings.php', { action: 'generate_sitemap' }).then(function (r) {
+                    btn.disabled = false;
+                    if (r && r.success) { NAV.toast(r.message || '已生成'); load(); }
+                    else NAV.toast((r && r.message) || '生成失败', 'error');
+                }).catch(function () { btn.disabled = false; NAV.toast('请求失败', 'error'); });
+            });
+        };
+    }
+
+    /* ================= 黑名单 ================= */
+    var blTable = null, blLoaded = false, blBound = false;
+    function renderBlacklist() {
+        var el = document.getElementById('blPane');
+        var d = D.blacklist || {};
+        blLoaded = true;
+        if (!d.tableOk) {
+            el.innerHTML = '<div class="n-empty" style="padding:40px 10px;text-align:center;color:var(--n-text-3)">' +
+                '检测到 blacklist 表尚未创建，请先执行升级脚本完成数据库更新。' +
+                '<div style="margin-top:14px"><a class="n-btn n-btn-primary" href="/install/upgrade_v2.php">立即升级</a></div></div>';
+            return;
+        }
+        var st = d.stats || {};
+        var blockAll = !!d.blockAllIp;
+        var h = '<div class="n-stat-grid" style="margin-bottom:16px">' +
+            statCard('黑名单总数', st.total_count || 0, 'list') +
+            statCard('域名屏蔽', st.domain_count || 0, 'globe') +
+            statCard(blockAll ? '全局屏蔽中' : 'IP 屏蔽', blockAll ? '全部' : (st.ip_count || 0), blockAll ? 'warn' : 'blocks') +
+            '</div>' +
+            '<div class="n-card" style="border-left:4px solid ' + (blockAll ? 'var(--n-danger)' : 'var(--n-primary)') + ';background:' + (blockAll ? 'rgba(239,68,68,.05)' : 'rgba(54,179,104,.05)') + ';margin-bottom:16px">' +
+            '<div class="n-card-bd" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+            '<div style="flex:1;min-width:220px"><b>全局 IP 屏蔽</b>' +
+            '<div style="color:var(--n-text-3);font-size:12.5px;margin-top:4px">' +
+            (blockAll ? '已开启：所有纯 IP 地址的提交收录与自动加入都将被拒绝，仅域名可通过'
+                      : '已关闭：纯 IP 地址和域名均可触发提交收录与自动加入（黑名单仍生效）') + '</div></div>' +
+            '<button class="n-btn ' + (blockAll ? 'n-btn-danger' : 'n-btn-primary') + '" id="blToggleAll">' + (blockAll ? '关闭屏蔽' : '开启屏蔽') + '</button>' +
+            '</div></div>' +
+            '<div class="n-sec-title">添加黑名单</div>' +
+            '<div class="n-field"><textarea class="n-textarea" id="blValues" rows="4" placeholder="输入要屏蔽的 IP 或域名，多个值用逗号、空格或换行分隔&#10;例如：&#10;example.com&#10;192.168.1.1"></textarea>' +
+            '<div class="n-field-hint">自动识别类型：IP 格式识别为 IP，其他识别为域名；屏蔽 example.com 后 site.example.com 同样生效</div></div>' +
+            '<div class="n-field" style="margin-bottom:12px"><input class="n-input" id="blRemark" placeholder="备注说明（可选）"></div>' +
+            '<button class="n-btn n-btn-primary" id="blAdd" style="margin-bottom:18px"><i data-icon="plus"></i> 添加屏蔽</button>' +
+            '<div class="n-sec-title">黑名单列表</div>' +
+            '<div id="blTable"></div>';
+        el.innerHTML = h;
+        NAV.paintIcons(el);
+
+        // 全局 IP 屏蔽开关
+        document.getElementById('blToggleAll').onclick = function () {
+            var to = blockAll ? '0' : '1';
+            NAV.confirm({ title: '全局 IP 屏蔽', message: to === '1' ? '确定开启全局 IP 屏蔽？所有纯 IP 来源将被拒绝。' : '确定关闭全局 IP 屏蔽？', okText: to === '1' ? '开启' : '关闭', danger: to === '1' }, function () {
+                NAV.post(NAV.apiBase + '/settings.php', { action: 'bl_toggle_all_ip', block_all_ip: to }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '已更新'); load(); }
+                    else NAV.toast((r && r.message) || '操作失败', 'error');
+                });
+            });
+        };
+
+        // 添加黑名单
+        document.getElementById('blAdd').onclick = function () {
+            var vals = document.getElementById('blValues').value.trim();
+            if (!vals) { NAV.toast('请输入要屏蔽的 IP 或域名', 'warn'); return; }
+            var btn = this; btn.disabled = true;
+            NAV.post(NAV.apiBase + '/settings.php', {
+                action: 'bl_add', values: vals,
+                remark: document.getElementById('blRemark').value.trim()
+            }).then(function (r) {
+                btn.disabled = false;
+                if (r && r.success) {
+                    NAV.toast(r.message || '已添加');
+                    document.getElementById('blValues').value = '';
+                    document.getElementById('blRemark').value = '';
+                    load();
+                } else NAV.toast((r && r.message) || '添加失败', 'error');
+            }).catch(function () { btn.disabled = false; });
+        };
+
+        // 列表（远程分页）
+        function checkedIds() {
+            var ids = [];
+            el.querySelectorAll('#blTable input[data-blid]:checked').forEach(function (c) { ids.push(c.getAttribute('data-blid')); });
+            return ids;
+        }
+        blTable = NAV.table({
+            mount: '#blTable',
+            url: NAV.apiBase + '/settings.php',
+            action: 'blacklist_list',
+            limit: 20,
+            params: function () {
+                var bar = document.querySelector('#blTable .n-toolbar');
+                return bar ? { bl_type: bar.querySelector('[data-f=bl_type]').value, bl_search: bar.querySelector('[data-f=bl_search]').value } : {};
+            },
+            toolbar: {
+                items: [
+                    { type: 'select', df: 'bl_type', options: [
+                        { value: '', text: '全部类型' }, { value: 'domain', text: '域名' }, { value: 'ip', text: 'IP' }
+                    ] },
+                    { type: 'search', df: 'bl_search', placeholder: '搜索值 / 备注…' },
+                    { type: 'spacer' },
+                    { type: 'btn', text: '全选', icon: 'check', onClick: function () {
+                        var boxes = el.querySelectorAll('#blTable input[data-blid]');
+                        var allOn = boxes.length && Array.prototype.every.call(boxes, function (c) { return c.checked; });
+                        boxes.forEach(function (c) { c.checked = !allOn; });
+                    } },
+                    { type: 'btn', text: '批量删除', icon: 'trash', class: 'n-btn-danger', onClick: function () {
+                        var ids = checkedIds();
+                        if (!ids.length) { NAV.toast('请至少选择一条记录', 'warn'); return; }
+                        NAV.confirm({ title: '批量删除', message: '确定批量删除 ' + ids.length + ' 条黑名单记录？', okText: '删除', danger: true }, function () {
+                            NAV.post(NAV.apiBase + '/settings.php', { action: 'bl_batch_delete', ids: ids }).then(function (r) {
+                                if (r && r.success) { NAV.toast(r.message || '已删除'); load(); }
+                                else NAV.toast((r && r.message) || '删除失败', 'error');
+                            });
+                        });
+                    } }
+                ]
+            },
+            columns: [
+                { key: '_ck', title: '', width: 34, templet: function (r) {
+                    return '<input type="checkbox" data-blid="' + r.id + '">';
+                } },
+                { key: 'type', title: '类型', width: 80, templet: function (r) {
+                    return r.type === 'ip' ? '<span class="n-badge n-badge-red">IP</span>' : '<span class="n-badge n-badge-orange">域名</span>';
+                } },
+                { key: 'value', title: '值', templet: function (r) { return '<span class="n-url">' + esc(r.value) + '</span>'; } },
+                { key: 'remark', title: '备注', templet: function (r) { return esc(r.remark || '') || '<span style="color:var(--n-text-3)">—</span>'; } },
+                { key: 'created_at', title: '添加时间', width: 160, cls: 'n-cell-nowrap', templet: function (r) {
+                    return '<span style="color:var(--n-text-3);font-size:12.5px">' + esc(r.created_at || '') + '</span>';
+                } },
+                { key: '_op', title: '操作', width: 70, align: 'right', templet: function (r) {
+                    return '<button class="n-op n-op-danger" data-bldel="' + r.id + '">删除</button>';
+                } }
+            ]
+        });
+        if (blBound) return;
+        blBound = true;
+        el.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-bldel]');
+            if (!b) return;
+            NAV.confirm({ title: '删除黑名单', message: '确定删除此黑名单记录？', okText: '删除', danger: true }, function () {
+                NAV.post(NAV.apiBase + '/settings.php', { action: 'bl_delete', id: b.getAttribute('data-bldel') }).then(function (r) {
+                    if (r && r.success) { NAV.toast('已删除'); load(); }
+                    else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+        });
+    }
+
+    function statCard(title, val, icon) {
+        return '<div class="n-card n-stat"><div style="display:flex;align-items:center;gap:10px">' +
+            '<span class="n-fbstat-icon" style="background:var(--n-soft)">' + NAV.icon(icon, 18) + '</span>' +
+            '<span><b class="v" style="font-size:22px">' + esc(String(val)) + '</b>' +
+            '<div class="t">' + esc(title) + '</div></span></div></div>';
+    }
+
+    /* Tab 切换 + 激活状态写入 URL（#/settings?tab=xxx），刷新后可还原 */
+    function activateTab(key, persist) {
+        var t = document.querySelector('.n-tab[data-tab="' + key + '"]');
+        if (!t) { key = 'general'; t = document.querySelector('.n-tab[data-tab="general"]'); }
+        document.querySelectorAll('.n-tab').forEach(function (x) { x.classList.toggle('on', x === t); });
+        document.querySelectorAll('.n-tabpane').forEach(function (p) { p.classList.toggle('on', p.getAttribute('data-pane') === key); });
+        // 黑名单含远程表格，依赖 D；数据未就绪时跳过渲染，待 render() 后再触发
+        if (key === 'blacklist' && !blLoaded && D) renderBlacklist();
+        if (persist !== false) {
+            try { history.replaceState(null, '', '#/settings?tab=' + encodeURIComponent(key)); } catch (e) {}
+        }
+    }
+    document.querySelector('.n-tabs').addEventListener('click', function (e) {
+        var t = e.target.closest('.n-tab');
+        if (!t) return;
+        activateTab(t.getAttribute('data-tab'));
+    });
+    /* 目标 Tab：从路由 query 解析（如 #/settings?tab=log）。
+       注意：restoreTab 必须在数据 load() 完成、render() 之后再激活，
+       否则黑名单等依赖 D 的面板会因 D 为 null 抛错并中断整段脚本。 */
+    var pendingTab = (function () {
+        var q = window.NAV_ROUTE_QUERY || '';
+        var m = /(?:^|&)tab=([^&]*)/.exec(q);
+        if (m) { window.NAV_ROUTE_QUERY = ''; return decodeURIComponent(m[1]); }
+        return null;
+    })();
+
+    /* 保存基础设置（含日志频道）。日志 Tab 与基础信息 Tab 共用 save_general 接口，
+       两处按钮都提交完整的 genForm + logForm 字段，避免单侧提交清空另一侧数据。 */
+    function saveGeneralSettings(btn) {
+        var body = Object.assign({}, collectWithFlags(document.getElementById('genForm')), collectWithFlags(document.getElementById('logForm')));
+        body.action = 'save_general';
+        btn.disabled = true;
+        NAV.post(NAV.apiBase + '/settings.php', body).then(function (r) {
+            btn.disabled = false;
+            if (r && r.success) { NAV.toast(r.message || '已保存'); load(); }
+            else NAV.toast((r && r.message) || '保存失败', 'error');
+        }).catch(function () { btn.disabled = false; });
+    }
+    document.getElementById('saveGeneral').onclick = function () { saveGeneralSettings(this); };
+    document.getElementById('saveLog').onclick = function () { saveGeneralSettings(this); };
+
+    /* 修改密码 */
+    document.getElementById('savePassword').onclick = function () {
+        var np = document.getElementById('newPassword').value;
+        var cp = document.getElementById('confirmPassword').value;
+        if (!np || np !== cp) { NAV.toast('两次输入的新密码不一致', 'warn'); return; }
+        var btn = this; btn.disabled = true;
+        NAV.post(NAV.apiBase + '/settings.php', {
+            action: 'password',
+            old_password: document.getElementById('oldPassword').value,
+            new_password: np,
+            confirm_password: cp
+        }).then(function (r) {
+            btn.disabled = false;
+            if (r && r.success) {
+                NAV.toast('密码修改成功，请使用新密码重新登录');
+                setTimeout(function () { location.href = NAV.base + '/login.php'; }, 1200);
+            } else NAV.toast((r && r.message) || '修改失败', 'error');
+        }).catch(function () { btn.disabled = false; });
+    };
+
+    function load() {
+        NAV.get(NAV.apiBase + '/settings.php').then(function (r) {
+            if (!r || !r.success) { NAV.toast((r && r.message) || '加载失败', 'error'); return; }
+            D = r.data; render();
+            // 数据就绪后再还原目标 Tab（含黑名单等依赖 D 的面板）
+            if (pendingTab) { activateTab(pendingTab, false); pendingTab = null; }
+        });
+    }
+    load();
+})();
+</script>

@@ -51,6 +51,7 @@ return [
     // 默认配置项
     'config' => [
         'plugin_article_per_page'       => '10',
+        'plugin_article_mount_selector'  => '',
         'plugin_article_enable_submit'  => '0',
         // 用户中心对接（multiuser 用户基座）：开关 + 投稿模式（review=待审核 / direct=直接发布）
         'plugin_article_uc_enable'      => '1',

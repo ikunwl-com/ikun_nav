@@ -17,7 +17,7 @@ $msgType = 'success';
 // ========== POST 处理：保存设置 ==========
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        redirect('/admin/plugin.php?p=vditor&msg=csrf');
+        redirect(adminUrl('plugin.php?p=vditor&msg=csrf'));
     }
 
     $action = $_POST['action'] ?? '';
@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         Plugin::setConfig('vditor', 'toolbar_custom', $toolbarCustom);
 
         if (empty($msg)) {
-            redirect('/admin/plugin.php?p=vditor&ok=' . urlencode('设置已保存'));
+            redirect(adminUrl('plugin.php?p=vditor&ok=' . urlencode('设置已保存')));
         }
     }
 }
@@ -94,7 +94,7 @@ if ($msg) { adminAlert($msg, $msgType); }
 <div class="card">
     <div class="card-header flex-between-center">
         <span class="card-title"><i class="ti ti-edit"></i> Vditor 编辑器设置</span>
-        <a href="/admin/plugins.php" class="btn btn-secondary"><i class="ti ti-arrow-left"></i> 返回插件列表</a>
+        <a href="<?= Security::eAttr(adminUrl('plugins.php')) ?>" class="btn btn-secondary"><i class="ti ti-arrow-left"></i> 返回插件列表</a>
     </div>
 
     <form method="POST">
@@ -196,7 +196,7 @@ if ($msg) { adminAlert($msg, $msgType); }
             <div style="background:#f8f9fa;border:1px solid #e9ecef;border-radius:8px;padding:16px;font-size:13px;color:#555;line-height:1.7;">
                 <p style="margin:0 0 10px 0;"><strong>Vditor 编辑器插件</strong>为文章管理提供所见即所得的富文本编辑体验。</p>
                 <ul style="margin:0 0 10px 0;padding-left:20px;">
-                    <li>启用本插件后，进入 <a href="/admin/plugin.php?p=article&action=new">文章编辑页面</a> 将自动加载 Vditor 编辑器</li>
+                    <li>启用本插件后，进入 <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&action=new')) ?>">文章编辑页面</a> 将自动加载 Vditor 编辑器</li>
                     <li>需同时启用<strong>文章发布</strong>插件（plugins/article）</li>
                     <li>编辑器内容以 HTML 格式存储，前台直接渲染显示，无需额外配置</li>
                     <li>支持 Markdown 语法输入，实时渲染为富文本</li>

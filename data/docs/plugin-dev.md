@@ -242,16 +242,19 @@ return [
 
 | 插件 | 表 | 说明 |
 |---|---|---|
-| `multiuser` | `multiuser_users`、`multiuser_vip_tier`、`multiuser_pay_order` | 插件 key 作命名空间 |
+| `payment` | `payment_order` | 插件 key 作命名空间 |
 | `article` | `articles`、`article_attachments` | 名字本身已自标识，不必再叠 `article_article_*` |
+| ~~`multiuser`~~ | ~~`multiuser_users` …~~ | 该插件已下线（2026-10-01），仅作历史参照 |
 
 **为什么不要起通用名**：`users`、`logs`、`orders` 这类名字谁都可能想要。两个插件都建 `users` 就会互相踩——后启用那个直接 `CREATE TABLE IF NOT EXISTS` 拿到别人已存在的表，字段对不上就静默出错。插件 key 由插件系统保证全局唯一（不可能有两个同名插件目录），拿它当前缀天然不冲突。
 
 **不要用简称**（如 `mu_users`）：简称得另建映射表维护，而且两个不同插件仍可能缩成同一个名字，白绕一圈。
 
-代码里一律走 `Database::table('multiuser_users')`，不要自己拼 `DB_PREFIX . 'multiuser_users'` —— 前者是唯一收口，将来改前缀解析规则时不用改插件。
+代码里一律走 `Database::table('payment_order')`，不要自己拼 `DB_PREFIX . 'payment_order'` —— 前者是唯一收口，将来改前缀解析规则时不用改插件。
 
-> 2026-09-20 之前 multiuser 用的是通用名（`users`、`pay_order` …）。现已全部统一为 `multiuser_*`；老站由 `install/upgrade_v2.php` 的「插件表命名统一」段自动 `RENAME TABLE`（带行数与自增核对），插件自身也有一处自检兜底，站长即使没访问升级页也不会出错。
+> 历史：2026-09-20 之前 multiuser 用的是通用名（`users`、`pay_order` …），后统一为 `multiuser_*`；
+> 老站由 `install/upgrade_v2.php` 的「插件表命名统一」段自动 `RENAME TABLE`（带行数与自增核对）。
+> 2026-10-01 multiuser 插件下线，其支付模块独立为 `payment` 插件（表 `payment_order`）。
 
 - 配置 key 建议完整书写 `plugin_{插件名}_{配置键}`，与 `Plugin::config('myplugin','count','5')` 的拼接规则一致
 - 早期插件（如 auto-link、wormhole）曾沿用无前缀键名，现已全部统一为 `plugin_{插件名}_*` 前缀（读写走 `Plugin::config()/setConfig()`）；存量旧键由 `install/upgrade_v2.php`「配置键迁移」自动复制并清除。新插件一律使用 `plugin_` 前缀

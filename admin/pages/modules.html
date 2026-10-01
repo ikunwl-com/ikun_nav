@@ -1,0 +1,616 @@
+<!-- admin-native · 模块管理（SPA + JSON 接口） -->
+<div class="n-page-hd">
+    <h2>模块管理</h2>
+    <span class="n-tip">创建模块 → 拿到调用代码 → 放进主题模板对应位置即可显示</span>
+</div>
+
+<!-- ============ 列表视图 ============ -->
+<div id="modList">
+    <div class="n-card">
+        <div class="n-card-hd">
+            <span class="n-card-title"><i data-icon="blocks"></i> 模块列表</span>
+            <div style="display:flex;gap:8px;align-items:center">
+                <button class="n-btn n-btn-sm" id="modImport" hidden><i data-icon="download"></i> 导入当前主题模块</button>
+                <button class="n-btn n-btn-primary n-btn-sm" id="modNew"><i data-icon="plus"></i> 新增模块</button>
+            </div>
+        </div>
+        <div class="n-card-bd">
+            <div style="color:var(--n-text-2);font-size:13px;line-height:1.8;margin:2px 0 12px">
+                模块是核心自带的展示能力。在这里建好模块、拿到<strong>调用代码</strong>，放到主题模板需要显示的位置即可。
+                模块不会自动插入主题，所以换主题、升级都不会和你的配置打架。点<strong>编辑</strong>可改它的 HTML 代码（有「代码 / 预览」两个视图，改坏能一键恢复默认）。
+            </div>
+            <div id="modCreated"></div>
+            <div class="n-table-scroll"><table class="n-table" id="modTable"></table></div>
+        </div>
+    </div>
+</div>
+
+<!-- ============ 编辑视图 ============ -->
+<div id="modEdit" hidden>
+    <div class="n-card">
+        <div class="n-card-hd">
+            <span class="n-card-title"><i data-icon="blocks"></i> <span id="editTitle">新增模块</span></span>
+            <button class="n-btn n-btn-sm" id="modBack"><i data-icon="back"></i> 返回列表</button>
+        </div>
+        <div class="n-card-bd">
+            <div id="editCallCode" hidden style="background:var(--n-soft);border:1px solid var(--n-border);border-radius:8px;padding:12px 14px;margin-bottom:16px">
+                <div style="font-size:13px;color:var(--n-text-2);margin-bottom:6px">该模块的调用代码（放到主题模板需要显示的位置）：</div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                    <code class="n-url" id="editCallCodeText" style="background:#fff;border:1px solid var(--n-border);border-radius:6px;padding:8px 10px;font-size:13px;color:var(--n-pink)"></code>
+                    <button type="button" class="n-btn n-btn-sm" data-copy="#editCallCodeText"><i data-icon="copy"></i> 复制代码</button>
+                </div>
+            </div>
+
+            <!-- 类型选择 -->
+            <div class="n-field" style="margin-bottom:18px">
+                <label class="n-label">模块类型 <small style="color:var(--n-text-3);font-weight:400">（平铺展示全部类型，点选一个；一个模块对应一种类型）</small></label>
+                <div id="typePicker"></div>
+                <div id="typeMissing" hidden style="margin-top:8px"></div>
+            </div>
+
+            <div class="n-form-grid">
+                <div class="n-field"><label class="n-label">模块标题</label>
+                    <input class="n-input" id="mName" maxlength="100" placeholder="留空则使用类型名称">
+                    <div class="n-hint">显示在模块顶部的标题，留空则使用「模块类型」名称</div></div>
+                <div class="n-field"><label class="n-label">模块标识 <small style="color:var(--n-text-3);font-weight:400">（主题调用用，唯一）</small></label>
+                    <input class="n-input" id="mIdent" maxlength="50" placeholder="如 hot_sites">
+                    <div class="n-hint">字母开头的小写字母、数字、下划线；留空自动按标题生成</div></div>
+            </div>
+            <div class="n-form-grid" style="align-items:end">
+                <div class="n-field" style="max-width:160px"><label class="n-label">排序</label>
+                    <input class="n-input" type="number" id="mSort" value="0">
+                    <div class="n-hint">越小越靠前</div></div>
+                <div class="n-field"><label class="n-switch-row"><span class="t">启用该模块</span>
+                    <span style="flex:1"></span>
+                    <label class="n-switch"><input type="checkbox" id="mStatus" checked><i></i></label></label></div>
+            </div>
+
+            <!-- limit -->
+            <div class="n-field" id="rowLimit" hidden style="margin-top:6px"><label class="n-label">显示数量</label>
+                <input class="n-input" type="number" id="mLimit" min="1" max="50" value="10" style="max-width:160px">
+                <div class="n-hint">该模块最多显示的条目数量（1-50）</div></div>
+
+            <!-- nav links -->
+            <div class="n-field" id="rowLinks" hidden style="margin-top:6px"><label class="n-label">导航链接</label>
+                <div id="linkRows"></div>
+                <button type="button" class="n-btn n-btn-sm" id="addLinkRow"><i data-icon="plus"></i> 添加一行</button>
+                <div class="n-hint">名称与链接都填写才会显示该链接</div></div>
+
+            <!-- html -->
+            <div class="n-field" id="rowHtml" hidden style="margin-top:6px"><label class="n-label">自定义 HTML</label>
+                <textarea class="n-textarea" id="mHtml" rows="6" placeholder="可放入公告、广告位、统计代码等 HTML 片段"></textarea>
+                <div class="n-hint">填 HTML 源码，保存后原样保留（输出时安全过滤，剔除危险标签与脚本）。想让标签当前台文字显示，把尖括号写成实体。</div></div>
+
+            <!-- category_list -->
+            <div id="rowCat" hidden style="margin-top:6px">
+                <div class="n-field"><label class="n-label">显示哪些分类</label>
+                    <div id="catPick" class="n-catpick"></div>
+                    <div class="n-hint">一个都不勾选 = 显示全部分类；勾选后只显示勾中的那些（顺序仍按后台分类排序）。</div></div>
+                <div class="n-field"><label class="n-label">每个分类下展示的内容</label>
+                    <select class="n-select" id="mPerCat" style="max-width:280px">
+                        <option value="0">不展示内容（只当分类入口）</option>
+                        <option value="3">每类 3 条</option><option value="6">每类 6 条</option>
+                        <option value="9">每类 9 条</option><option value="12">每类 12 条</option>
+                    </select>
+                    <div class="n-hint">内容取自该分类下的收录站点，排序「推荐优先 → 最新兜底」。</div></div>
+            </div>
+
+            <!-- 插件类型表单（未启用对应插件时不可编辑） -->
+            <div id="rowPluginForm" hidden style="margin-top:6px"></div>
+
+            <!-- 友链内嵌管理 -->
+            <div class="n-card" id="friendlinkBox" hidden style="margin-top:16px">
+                <div class="n-card-hd"><span class="n-card-title"><i data-icon="link"></i> 友情链接内容</span>
+                    <button type="button" class="n-btn n-btn-sm" id="flGoPage"><i data-icon="external"></i> 打开独立管理页</button></div>
+                <div class="n-card-bd">
+                    <div class="n-hint" style="margin-bottom:12px">这里增删改的就是前台要显示的友链内容，所有友链模块共用这一份数据，与「友情链接」独立页完全同步。</div>
+                    <div class="n-table-scroll"><table class="n-table" id="flTable"></table></div>
+                    <div style="margin-top:14px;border-top:1px dashed var(--n-border);padding-top:14px">
+                        <div style="font-size:13px;font-weight:600;margin-bottom:10px"><i data-icon="plus"></i> 新增友情链接</div>
+                        <div class="n-fl-add n-form-grid">
+                            <div class="n-field"><label class="n-label">名称</label><input class="n-input" name="fl_name" maxlength="100" placeholder="如 百度"></div>
+                            <div class="n-field"><label class="n-label">链接</label><input class="n-input" name="fl_url" maxlength="500" placeholder="https://..."></div>
+                            <div class="n-field"><label class="n-label">图标（选填）</label><input class="n-input" name="fl_icon" maxlength="500" placeholder="ti-link 或图片地址"></div>
+                            <div class="n-field" style="max-width:100px"><label class="n-label">排序</label><input class="n-input" type="number" name="fl_sort_order" value="0"></div>
+                        </div>
+                        <button type="button" class="n-btn n-btn-primary n-btn-sm" id="flAdd"><i data-icon="plus"></i> 添加</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 模板代码 / 预览 -->
+            <div class="n-field" id="rowTemplate" style="margin-top:18px">
+                <label class="n-label">模块内容 <small style="color:var(--n-text-3);font-weight:400">（这段代码决定模块长什么样，可直接改；改完切到「预览」看编译后效果）</small></label>
+                <div class="n-tabs" style="margin-bottom:10px">
+                    <button type="button" class="n-tab on" data-tpl="code"><i data-icon="code"></i> HTML 代码</button>
+                    <button type="button" class="n-tab" data-tpl="preview"><i data-icon="eye"></i> 预览</button>
+                </div>
+                <div id="tplPaneCode">
+                    <textarea class="n-textarea" id="mTemplate" rows="14" spellcheck="false" style="font-family:Consolas,Menlo,monospace;font-size:12.5px;line-height:1.7"></textarea>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px">
+                        <span class="n-hint" style="margin:0">可用变量（点一下插到光标处）：</span>
+                        <span id="tplVars"></span>
+                        <button type="button" class="n-btn n-btn-sm" id="tplReset" style="margin-left:auto"><i data-icon="back"></i> 恢复默认模板</button>
+                    </div>
+                    <div class="n-hint" style="margin-top:8px">语法：<code>{$title}</code> 输出变量、<code>{loop $items as $v}…{/loop}</code> 循环、<code>{if}…{else}…{/if}</code> 判断、<code>{$v_index}</code> 循环序号；默认自动转义，输出 HTML 写 <code>|raw</code>，放 href 写 <code>|url</code>。留着默认内容不动（或改回一模一样）就按默认模板处理，以后程序升级能自动跟上。</div>
+                </div>
+                <div id="tplPanePreview" hidden>
+                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+                        <button type="button" class="n-btn n-btn-sm" id="tplRefresh"><i data-icon="refresh"></i> 刷新预览</button>
+                        <span class="n-hint" id="tplPreviewTip" style="margin:0">用当前代码框里的内容和已保存的数据实时渲染</span>
+                    </div>
+                    <iframe id="tplPreview" title="模块预览" sandbox="" style="width:100%;height:380px;border:1px solid var(--n-border);border-radius:8px;background:#f5f6f8"></iframe>
+                </div>
+            </div>
+
+            <div style="margin-top:18px;text-align:right">
+                <button type="button" class="n-btn n-btn-primary" id="modSave"><i data-icon="check"></i> 保存模块</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var API = NAV.apiBase + '/modules.php';
+    var esc = NAV.esc;
+    var META = null;           // action=meta
+    var CATS = null;           // action=cats
+    var editingId = 0;         // 0 = 新建
+    var identTouched = false;
+    var tplTouched = false;
+    var tplLastDefault = '';
+
+    // ---------- 小工具 ----------
+    function callCode(ident) { return "<?php module('" + ident + "'); ?>"; }
+
+    function copyText(sel, btn) {
+        var el = document.querySelector(sel); if (!el) return;
+        var text = el.innerText || el.textContent;
+        var done = function () {
+            var orig = btn.innerHTML; btn.innerHTML = '<i data-icon="check"></i> 已复制';
+            NAV.paintIcons(btn); setTimeout(function () { btn.innerHTML = orig; NAV.paintIcons(btn); }, 1800);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done); }
+        else { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); } catch (e) {} document.body.removeChild(ta); done(); }
+    }
+
+    function bindCopy(root) {
+        (root || document).querySelectorAll('[data-copy]').forEach(function (b) {
+            b.onclick = function () { copyText(b.getAttribute('data-copy'), b); };
+        });
+    }
+
+    // ---------- 列表 ----------
+    function loadList() {
+        NAV.get(API, { action: 'list' }).then(function (r) {
+            if (!r || !r.success) { NAV.toast((r && r.message) || '加载失败', 'error'); return; }
+            document.getElementById('modImport').hidden = !r.themeHasModules;
+            renderList(r.data || []);
+            NAV.paintIcons(document.getElementById('modList'));
+            bindCopy(document.getElementById('modList'));
+        });
+    }
+
+    function renderList(list) {
+        var tb = document.getElementById('modTable');
+        var h = '<thead><tr><th style="width:36px"></th><th>名称</th><th style="width:120px">类型</th>'
+            + '<th>调用代码</th><th style="width:70px">排序</th><th style="width:70px">状态</th>'
+            + '<th style="width:210px">操作</th></tr></thead><tbody>';
+        if (!list.length) h += '<tr><td colspan="7" class="n-table-empty" style="padding:36px 0">还没有任何模块，点右上「新增模块」创建第一个</td></tr>';
+        list.forEach(function (m) {
+            var ico = m.typeOk ? m.typeIcon.replace(/^ti-/, '') : 'warn';
+            h += '<tr' + (m.status ? '' : ' style="opacity:.6"') + '>'
+                + '<td><i data-icon="' + esc(ico) + '"></i></td>'
+                + '<td><div class="n-name">' + esc(m.name) + '</div>'
+                + (m.ident ? '' : '<div class="n-hint" style="color:var(--n-danger)">未设置标识</div>') + '</td>'
+                + '<td><span class="n-badge n-badge-gray">' + esc(m.typeLabel) + '</span>'
+                + (!m.typeOk ? ' <span class="n-badge n-badge-orange">类型不可用</span>'
+                    : (m.custom ? ' <span class="n-badge n-badge-green">已改代码</span>' : ''))
+                + (m.source ? '<div class="n-hint">来自主题 ' + esc(m.source) + '</div>' : '') + '</td>'
+                + '<td>' + (m.ident
+                    ? '<div style="display:flex;align-items:center;gap:6px"><code class="n-url" data-code id="cc' + m.id + '">' + esc(callCode(m.ident)) + '</code>'
+                      + '<button class="n-btn n-btn-sm n-btn-icon" data-copy="#cc' + m.id + '" title="复制调用代码"><i data-icon="copy"></i></button></div>'
+                    : '<span class="n-hint" style="color:var(--n-danger)">设置标识后才会生成</span>') + '</td>'
+                + '<td>' + m.sort_order + '</td>'
+                + '<td>' + NAV.statusBadge(m.status ? 'active' : 'hidden') + '</td>'
+                + '<td class="n-cell-nowrap">'
+                + '<button class="n-op" data-edit="' + m.id + '">编辑</button>'
+                + (m.type === 'friendlink' ? '<button class="n-op" data-gofl="1">友链内容</button>' : '')
+                + '<button class="n-op" data-toggle="' + m.id + '" data-status="' + (m.status ? 0 : 1) + '">' + (m.status ? '停用' : '启用') + '</button>'
+                + '<button class="n-op n-op-danger" data-del="' + m.id + '">删除</button>'
+                + '</td></tr>';
+        });
+        h += '</tbody>';
+        tb.innerHTML = h;
+        tb.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { openEdit(parseInt(b.getAttribute('data-edit'), 10)); }; });
+        tb.querySelectorAll('[data-toggle]').forEach(function (b) { b.onclick = function () {
+            NAV.post(API, { action: 'toggle', id: b.getAttribute('data-toggle'), status: b.getAttribute('data-status') }).then(function (r) {
+                if (r && r.success) { NAV.toast(r.message || '已更新'); loadList(); } else NAV.toast((r && r.message) || '操作失败', 'error');
+            });
+        } });
+        tb.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () {
+            NAV.confirm({ title: '删除模块', message: '确定删除该模块？', okText: '删除', danger: true }, function () {
+                NAV.post(API, { action: 'delete', id: b.getAttribute('data-del') }).then(function (r) {
+                    if (r && r.success) { NAV.toast('已删除'); loadList(); } else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+        } });
+        tb.querySelectorAll('[data-gofl]').forEach(function (b) { b.onclick = function () { location.hash = '#/friendlinks'; }; });
+    }
+
+    function showCreated(idents) {
+        if (!idents || !idents.length) { document.getElementById('modCreated').innerHTML = ''; return; }
+        var multi = idents.length > 1;
+        var h = '<div style="border:1px solid var(--n-primary);background:var(--n-soft);border-radius:8px;padding:14px 16px;margin-bottom:14px">'
+            + '<div style="font-size:13px;font-weight:600;margin-bottom:10px"><i data-icon="code"></i> '
+            + (multi ? '已创建 ' + idents.length + ' 个模块，把对应代码放到主题模板里即可显示' : '模块已就绪，把下面这行代码放到主题模板里即可显示') + '</div>';
+        idents.forEach(function (ci, i) {
+            h += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">'
+                + '<code class="n-url" id="nc' + i + '">' + esc(callCode(ci)) + '</code>'
+                + '<button type="button" class="n-btn n-btn-sm" data-copy="#nc' + i + '"><i data-icon="copy"></i> 复制代码</button></div>';
+        });
+        h += '<div class="n-hint" style="margin-top:6px">例：想放在首页侧边栏，就在 <code>templates/你的主题/index.php</code> 的侧边栏位置写这一行。</div></div>';
+        var box = document.getElementById('modCreated');
+        box.innerHTML = h; NAV.paintIcons(box); bindCopy(box);
+    }
+
+    // ---------- 视图切换 ----------
+    function showList() { document.getElementById('modEdit').hidden = true; document.getElementById('modList').hidden = false; showCreated([]); loadList(); }
+    function showEdit() { document.getElementById('modList').hidden = true; document.getElementById('modEdit').hidden = false; NAV.paintIcons(document.getElementById('modEdit')); }
+
+    // ---------- 类型选择器 ----------
+    function renderTypePicker() {
+        var groups = META.groups;
+        var picked = [];
+        document.querySelectorAll('#typePicker input[name=type]').forEach(function (i) { if (i.checked) picked.push(i.value); });
+        var h = '<div class="n-tp">';
+        groups.forEach(function (g) {
+            h += '<div class="n-tp-group"><div class="n-tp-title">'
+                + '<i data-icon="' + (g.source === '' ? 'cube' : 'plugin') + '"></i> ' + esc(g.label)
+                + (g.source !== '' ? ' <span class="n-badge n-badge-green">插件</span>' : '')
+                + '<span class="n-tp-count">' + g.types.length + ' 个</span></div><div class="n-tp-items">';
+            g.types.forEach(function (t) {
+                var on = picked.indexOf(t.key) !== -1;
+                h += '<label class="n-tp-item' + (on ? ' on' : '') + '" data-tk="' + esc(t.key) + '">'
+                    + '<input type="radio" name="type" value="' + esc(t.key) + '"' + (on ? ' checked' : '') + '>'
+                    + '<span class="tp-ico">' + tiIcon(t.icon) + '</span>'
+                    + '<span class="tp-label">' + esc(t.label) + '</span>'
+                    + (t.desc ? '<em class="tp-desc">' + esc(t.desc) + '</em>' : '') + '</label>';
+            });
+            h += '</div></div>';
+        });
+        h += '</div>';
+        document.getElementById('typePicker').innerHTML = h;
+        document.querySelectorAll('#typePicker input[name=type]').forEach(function (i) { i.onchange = onTypeChange; });
+        document.querySelectorAll('#typePicker .n-tp-item').forEach(function (lab) {
+            lab.addEventListener('click', function (e) {
+                if (e.target.tagName !== 'INPUT') { var rb = lab.querySelector('input'); rb.checked = true; onTypeChange(); }
+            });
+        });
+        NAV.paintIcons(document.getElementById('typePicker'));
+    }
+
+    // ti-* 图标名 → tabler-icons 字体（pages_php 用的是 tabler 字体；SPA 用 SVG 注册表）。
+    // 为兼容未注册的 ti 图标名，这里降级为内置 SVG 的近似图标。
+    function tiIcon(ti) {
+        var map = { 'ti-menu-2': 'menu', 'ti-list': 'list', 'ti-sparkles': 'sparkles', 'ti-flame': 'flame',
+            'ti-login-2': 'arrow-in', 'ti-clock-play': 'clock', 'ti-external-link': 'external', 'ti-clock-up': 'clock',
+            'ti-star': 'star', 'ti-link': 'link', 'ti-code': 'code', 'ti-cube': 'cube', 'ti-alert-triangle': 'warn', 'ti-puzzle': 'puzzle' };
+        return '<i data-icon="' + esc(map[ti] || 'cube') + '"></i>';
+    }
+
+    function currentType() {
+        var i = document.querySelector('#typePicker input[name=type]:checked');
+        return i ? i.value : '';
+    }
+    function typeMeta(key) {
+        if (!META) return null;
+        for (var gi = 0; gi < META.groups.length; gi++) {
+            var ts = META.groups[gi].types;
+            for (var ti = 0; ti < ts.length; ti++) if (ts[ti].key === key) return ts[ti];
+        }
+        return null;
+    }
+
+    function selectType(key) {
+        var r = document.querySelector('#typePicker input[value="' + CSS.escape(key) + '"]');
+        if (r) r.checked = true;
+        onTypeChange();
+    }
+
+    // 切换类型：显隐配置块 + 载入该类型默认模板（未手改时）
+    function onTypeChange() {
+        var key = currentType();
+        var m = typeMeta(key);
+        document.querySelectorAll('#typePicker .n-tp-item').forEach(function (lab) {
+            lab.classList.toggle('on', lab.getAttribute('data-tk') === key);
+        });
+        var limit = m && m.limit;
+        document.getElementById('rowLimit').hidden = !limit;
+        document.getElementById('rowLinks').hidden = !(key === 'nav');
+        document.getElementById('rowHtml').hidden = !(key === 'html');
+        document.getElementById('rowCat').hidden = !(key === 'category_list');
+        document.getElementById('friendlinkBox').hidden = !(key === 'friendlink');
+        var pf = document.getElementById('rowPluginForm');
+        if (m && m.hasForm && !m.builtin) {
+            pf.hidden = false;
+            pf.innerHTML = '<div class="n-hint">该类型由插件「' + esc(m.source) + '」提供自定义配置。原生皮肤暂未内置该插件的专属配置表单，'
+                + '你仍可编辑通用字段与下方「模块内容」；需要完整配置请前往原后台该类型的表单。</div>';
+        } else { pf.hidden = true; pf.innerHTML = ''; }
+
+        // 模板跟随类型（未手改时切默认）
+        var ta = document.getElementById('mTemplate');
+        if (m) {
+            if (!tplTouched || ta.value === tplLastDefault) {
+                ta.value = m.default || '';
+                tplLastDefault = ta.value; tplTouched = false;
+            }
+            renderTplChips(m.vars || []);
+        } else { renderTplChips([]); }
+        NAV.paintIcons(pf);
+    }
+
+    function renderTplChips(vars) {
+        var box = document.getElementById('tplVars'); box.innerHTML = '';
+        (vars || []).forEach(function (v) {
+            var c = NAV.el('button', 'n-chip'); c.type = 'button';
+            c.textContent = v.code; c.title = (v.tip || '') + '（点击插入到光标处）';
+            c.onclick = function () { insertTpl(v.code); };
+            box.appendChild(c);
+        });
+    }
+    function insertTpl(text) {
+        var ta = document.getElementById('mTemplate');
+        var s = ta.selectionStart, e = ta.selectionEnd;
+        ta.value = ta.value.slice(0, s) + text + ta.value.slice(e);
+        ta.focus(); ta.selectionStart = ta.selectionEnd = s + text.length;
+        tplTouched = true;
+    }
+
+    // ---------- nav links ----------
+    function addLinkRow(name, url) {
+        var box = document.getElementById('linkRows');
+        var row = NAV.el('div', 'n-link-row');
+        row.innerHTML = '<input class="n-input ln" maxlength="50" placeholder="名称" value="' + esc(name || '') + '">'
+            + '<input class="n-input lu" maxlength="500" placeholder="链接，如 /submit/ 或 https://..." value="' + esc(url || '') + '">'
+            + '<button type="button" class="n-btn n-btn-sm n-btn-icon ln-del"><i data-icon="close"></i></button>';
+        box.appendChild(row);
+        row.querySelector('.ln-del').onclick = function () {
+            var rows = document.querySelectorAll('#linkRows .n-link-row');
+            if (rows.length <= 1) { row.querySelector('.ln').value = ''; row.querySelector('.lu').value = ''; }
+            else row.remove();
+        };
+        NAV.paintIcons(row);
+    }
+    function collectLinks() {
+        var names = [], urls = [];
+        document.querySelectorAll('#linkRows .n-link-row').forEach(function (r) {
+            names.push(r.querySelector('.ln').value); urls.push(r.querySelector('.lu').value);
+        });
+        return { links_name: names, links_url: urls };
+    }
+
+    // ---------- category_list ----------
+    function ensureCats(cb) {
+        if (CATS) { cb(CATS); return; }
+        NAV.get(API, { action: 'cats' }).then(function (r) { CATS = (r && r.success ? r.data : []); cb(CATS); });
+    }
+    function renderCatPick(ids) {
+        ensureCats(function (cats) {
+            var box = document.getElementById('catPick');
+            if (!cats || !cats.length) { box.innerHTML = '<div class="n-hint">还没有可显示的分类（分类需在「分类管理」里开启显示）。</div>'; return; }
+            var h = '';
+            cats.forEach(function (c) {
+                var on = (ids || []).indexOf(c.id) !== -1 ? ' checked' : '';
+                h += '<label class="n-cat-item"><input type="checkbox" name="category_ids[]" value="' + c.id + '"' + on + '>'
+                    + '<span class="cn">' + esc(c.name) + '</span><em class="cc">' + c.site_count + '</em></label>';
+            });
+            box.innerHTML = h;
+        });
+    }
+    function collectCats() {
+        var ids = [];
+        document.querySelectorAll('#catPick input[name="category_ids[]"]:checked').forEach(function (i) { ids.push(parseInt(i.value, 10)); });
+        return ids;
+    }
+
+    // ---------- 友链内嵌 ----------
+    function renderFlTable(rows) {
+        var tb = document.getElementById('flTable');
+        var h = '<thead><tr><th style="width:60px">排序</th><th>名称</th><th>链接</th><th style="width:70px">状态</th><th style="width:120px">操作</th></tr></thead><tbody>';
+        if (!rows.length) h += '<tr><td colspan="5" class="n-table-empty" style="padding:24px 0">还没有友情链接，用下方表单添加第一条</td></tr>';
+        rows.forEach(function (l) {
+            h += '<tr><td>' + l.sort_order + '</td><td>' + esc(l.name) + '</td>'
+                + '<td><span class="n-url">' + esc(l.url) + '</span></td>'
+                + '<td>' + (l.status ? '<span style="color:var(--n-primary)">显示</span>' : '<span class="n-hint">隐藏</span>') + '</td>'
+                + '<td class="n-cell-nowrap"><button class="n-op" data-fldel="' + l.id + '">删除</button></td></tr>';
+        });
+        h += '</tbody>';
+        tb.innerHTML = h;
+        tb.querySelectorAll('[data-fldel]').forEach(function (b) { b.onclick = function () {
+            NAV.confirm({ title: '删除友链', message: '确定删除这条友情链接？', okText: '删除', danger: true }, function () {
+                NAV.post(API, { action: 'fl_delete', fl_id: b.getAttribute('data-fldel') }).then(function (r) {
+                    if (r && r.success) { NAV.toast('已删除'); flReload(); } else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+        } });
+    }
+    function flReload() {
+        NAV.get(API, { action: 'list' }).then(function () {}); // 保持 token 滚动
+        // 重新取当前编辑模块的友链数据：用独立列表接口更稳
+        fetch(NAV.apiBase + '/friendlinks.php?action=list', { credentials: 'same-origin' }).then(function (x) { return x.json(); })
+            .then(function (r) { if (r && r.success) renderFlTable(r.data || []); });
+    }
+
+    // ---------- 打开新建 / 编辑 ----------
+    function openNew() {
+        if (!META) { NAV.get(API, { action: 'meta' }).then(function (r) { if (r && r.success) { META = r; doOpenNew(); } }); return; }
+        doOpenNew();
+    }
+    function doOpenNew() {
+        editingId = 0; identTouched = false; tplTouched = false;
+        document.getElementById('editTitle').textContent = '新增模块';
+        document.getElementById('editCallCode').hidden = true;
+        document.getElementById('mName').value = '';
+        document.getElementById('mIdent').value = '';
+        document.getElementById('mSort').value = '0';
+        document.getElementById('mStatus').checked = true;
+        document.getElementById('mLimit').value = '10';
+        document.getElementById('mHtml').value = '';
+        document.getElementById('mPerCat').value = '6';
+        document.getElementById('linkRows').innerHTML = ''; addLinkRow('', '');
+        renderTypePicker();
+        selectType(META.defaultType || 'latest_sites');
+        document.getElementById('modBack').setAttribute('data-href', '#/modules');
+        showEdit();
+        window.scrollTo(0, 0);
+    }
+
+    function openEdit(id) {
+        var boot = function () {
+            NAV.get(API, { action: 'get', id: id }).then(function (r) {
+                if (!r || !r.success) { NAV.toast((r && r.message) || '加载失败', 'error'); return; }
+                fillEdit(r.data);
+            });
+        };
+        if (!META) NAV.get(API, { action: 'meta' }).then(function (m) { META = m; boot(); }); else boot();
+    }
+
+    function fillEdit(d) {
+        editingId = d.id; identTouched = true;
+        document.getElementById('editTitle').textContent = '编辑模块';
+        document.getElementById('editCallCode').hidden = !d.ident;
+        document.getElementById('editCallCodeText').textContent = d.ident ? callCode(d.ident) : '';
+        document.getElementById('mName').value = d.name || '';
+        document.getElementById('mIdent').value = d.ident || '';
+        document.getElementById('mSort').value = d.sort_order;
+        document.getElementById('mStatus').checked = !!d.status;
+        document.getElementById('mLimit').value = d.limit || 10;
+        document.getElementById('mHtml').value = d.html || '';
+        document.getElementById('mPerCat').value = String(d.per_category != null ? d.per_category : 6);
+        document.getElementById('linkRows').innerHTML = '';
+        (d.links && d.links.length ? d.links : [{ name: '', url: '' }]).forEach(function (lk) { addLinkRow(lk.name, lk.url); });
+        renderTypePicker();
+        // 类型：若原类型已失效，给出提示但保留选择
+        var missing = !d.typeOk;
+        document.getElementById('typeMissing').hidden = !missing;
+        if (missing) document.getElementById('typeMissing').innerHTML = '<span class="n-badge n-badge-orange">原类型「' + esc(d.typeLabel) + '」当前不可用（提供它的插件未启用或已删除）。改选其它类型或重新启用插件。</span>';
+        selectType(d.type);
+        // 编辑态：模板直接用返回的生效模板
+        var ta = document.getElementById('mTemplate');
+        ta.value = d.template || ''; tplLastDefault = d.defaultTemplate || ''; tplTouched = !!d.isCustomTpl;
+        renderTplChips(d.vars || []);
+        if (d.type === 'category_list') renderCatPick(d.category_ids || []);
+        if (d.type === 'friendlink') { renderFlTable(d.friendlinks || []); }
+        showEdit();
+        bindCopy(document.getElementById('modEdit'));
+        window.scrollTo(0, 0);
+    }
+
+    // ---------- 组装保存数据 ----------
+    function buildSaveBody() {
+        var key = currentType();
+        var body = {
+            action: 'save', id: editingId, type: key,
+            name: document.getElementById('mName').value,
+            ident: document.getElementById('mIdent').value,
+            sort_order: document.getElementById('mSort').value || 0,
+            template: document.getElementById('mTemplate').value
+        };
+        if (document.getElementById('mStatus').checked) body.status = '1';
+        var m = typeMeta(key);
+        if (m && m.limit) body.limit = document.getElementById('mLimit').value;
+        if (key === 'html') body.html = document.getElementById('mHtml').value;
+        if (key === 'nav') { var lk = collectLinks(); body.links_name = lk.links_name; body.links_url = lk.links_url; }
+        if (key === 'category_list') { body.category_ids = collectCats(); body.per_category = document.getElementById('mPerCat').value; }
+        return body;
+    }
+
+    // ---------- 预览 ----------
+    function refreshPreview() {
+        var iframe = document.getElementById('tplPreview'), tip = document.getElementById('tplPreviewTip');
+        if (tip) tip.textContent = '正在渲染…';
+        var body = buildSaveBody(); body.action = 'preview';
+        NAV.post(API, body).then(function (r) {
+            if (r && r.success && r.html) { iframe.srcdoc = r.html; if (tip) tip.textContent = '用当前代码框里的内容和已保存的数据实时渲染'; }
+            else { if (tip) tip.textContent = (r && r.message) || '预览失败'; }
+        }).catch(function () { if (tip) tip.textContent = '预览失败：请检查网络或重新登录'; });
+    }
+
+    // ---------- 事件绑定（一次性） ----------
+    document.getElementById('modNew').onclick = openNew;
+    document.getElementById('modBack').onclick = showList;
+    document.getElementById('modImport').onclick = function () {
+        NAV.post(API, { action: 'import_theme' }).then(function (r) {
+            if (r && r.success) { NAV.toast(r.message || '已导入'); loadList(); } else NAV.toast((r && r.message) || '导入失败', 'error');
+        });
+    };
+    document.getElementById('addLinkRow').onclick = function () { addLinkRow('', ''); };
+    document.getElementById('tplReset').onclick = function () {
+        var m = typeMeta(currentType()); if (!m) return;
+        NAV.confirm({ title: '恢复默认模板', message: '恢复成该类型的默认模板？当前代码框里的改动会丢失。', okText: '恢复' }, function () {
+            var ta = document.getElementById('mTemplate');
+            ta.value = m.default || ''; tplLastDefault = ta.value; tplTouched = false;
+        });
+    };
+    document.getElementById('mTemplate').addEventListener('input', function () { tplTouched = true; });
+    document.getElementById('mIdent').addEventListener('input', function () { identTouched = true; });
+    document.getElementById('mName').addEventListener('input', syncIdent);
+    document.getElementById('tplRefresh').onclick = refreshPreview;
+    document.querySelectorAll('#rowTemplate .n-tab').forEach(function (b) {
+        b.onclick = function () {
+            var which = b.getAttribute('data-tpl');
+            document.querySelectorAll('#rowTemplate .n-tab').forEach(function (x) { x.classList.toggle('on', x === b); });
+            document.getElementById('tplPaneCode').hidden = which !== 'code';
+            document.getElementById('tplPanePreview').hidden = which !== 'preview';
+            if (which === 'preview') refreshPreview();
+        };
+    });
+    document.getElementById('flGoPage').onclick = function () { location.hash = '#/friendlinks'; };
+    document.getElementById('flAdd').onclick = function () {
+        var card = document.getElementById('friendlinkBox');
+        var name = card.querySelector('[name=fl_name]').value, url = card.querySelector('[name=fl_url]').value;
+        if (!name.trim() || !url.trim()) { NAV.toast('名称和链接都必须填写', 'warn'); return; }
+        var body = { action: 'fl_save', fl_name: name, fl_url: url, fl_icon: card.querySelector('[name=fl_icon]').value,
+            fl_sort_order: card.querySelector('[name=fl_sort_order]').value, fl_status: '1' };
+        NAV.post(API, body).then(function (r) {
+            if (r && r.success) { NAV.toast('友链已添加'); card.querySelector('[name=fl_name]').value = ''; card.querySelector('[name=fl_url]').value = '';
+                card.querySelector('[name=fl_icon]').value = ''; flReload(); }
+            else NAV.toast((r && r.message) || '保存失败', 'error');
+        });
+    };
+    document.getElementById('modSave').onclick = function () {
+        var btn = this; btn.disabled = true;
+        NAV.post(API, buildSaveBody()).then(function (r) {
+            btn.disabled = false;
+            if (r && r.success) { NAV.toast(r.message || '已保存'); showList(); showCreated(r.created || []); }
+            else NAV.toast((r && r.message) || '保存失败', 'error');
+        }).catch(function () { btn.disabled = false; });
+    };
+
+    function syncIdent() {
+        if (identTouched) return;
+        var nameEl = document.getElementById('mName'), idEl = document.getElementById('mIdent');
+        var base = (nameEl.value || currentType() || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        if (base === '') { idEl.value = ''; return; }
+        if (!/^[a-z]/.test(base)) base = 'm_' + base;
+        idEl.value = base.substring(0, 40);
+    }
+
+    // 深链支持：#/modules?new=1 直接开新建，#/modules?edit=ID 直接开编辑
+    function handleRouteQuery() {
+        var q = window.NAV_ROUTE_QUERY || '';
+        var m;
+        if ((m = q.match(/edit=(\d+)/))) { openEdit(parseInt(m[1], 10)); return; }
+        if (/new=1/.test(q)) { openNew(); return; }
+    }
+
+    loadList();
+    if (window.NAV_ROUTE_QUERY) handleRouteQuery();
+})();
+</script>

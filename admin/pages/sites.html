@@ -1,0 +1,299 @@
+<!-- admin-native · 站点管理（样板页） -->
+<div class="n-page-hd">
+    <h2>站点管理</h2>
+    <span class="n-tip">支持搜索、排序、分页与快捷上下架</span>
+</div>
+<div id="sitesTable"></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var cats = [];   // 分类缓存 [{id,name}]
+
+    function catOptions(includeAll) {
+        var h = includeAll ? '<option value="">全部分类</option>' : '';
+        cats.forEach(function (c) { h += '<option value="' + c.id + '">' + NAV.esc(c.name) + '</option>'; });
+        return h;
+    }
+
+    function statusOps(row) {
+        var b = [];
+        if (row.status === 'pending') {
+            b.push(['publish', '通过'], ['reject', '驳回']);
+        } else if (row.status === 'published') {
+            b.push(['offline', '下架']);
+        } else {
+            b.push(['publish', '上架']);
+        }
+        return b;
+    }
+
+    var tb = NAV.table({
+        mount: '#sitesTable',
+        url: NAV.apiBase + '/sites.php',
+        params: function () {
+            var barEl = document.querySelector('#sitesTable .n-toolbar');
+            return {
+                keyword: barEl.querySelector('[data-f=keyword]').value.trim(),
+                category_id: barEl.querySelector('[data-f=cat]').value,
+                status: barEl.querySelector('[data-f=status]').value
+            };
+        },
+        limit: 20,
+        onLoad: function () {
+            var checkAll = tb && tb.element.querySelector('#sitesCheckAll');
+            if (checkAll) checkAll.checked = false;
+        },
+        toolbar: {
+            items: [
+                { type: 'search', placeholder: '搜索名称 / URL / 描述，回车确认', df: 'keyword' },
+                { type: 'select', id: 'sites-cat', df: 'cat' },
+                { type: 'select', id: 'sites-status', df: 'status', options: [
+                    { value: '', text: '全部状态' },
+                    { value: 'published', text: '已发布' },
+                    { value: 'pending', text: '待审核' },
+                    { value: 'rejected', text: '已驳回' },
+                    { value: 'offline', text: '已下线' }
+                ] },
+                { type: 'btn', text: '搜索', icon: 'search', class: 'n-btn-primary', onClick: function () { tb.reload(); } },
+                { type: 'btn', text: '重置', onClick: function () {
+                    var bar = tb.element.querySelector('.n-toolbar');
+                    bar.querySelector('[data-f=keyword]').value = '';
+                    bar.querySelector('[data-f=cat]').value = '';
+                    bar.querySelector('[data-f=status]').value = '';
+                    tb.reload();
+                } },
+                { type: 'html', html: '<select class="n-select" id="sitesBatchAction"><option value="">批量操作</option><option value="publish">批量上架</option><option value="offline">批量下架</option><option value="set_featured">批量设为推荐</option><option value="unset_featured">批量取消推荐</option><option value="delete">批量删除</option></select>' },
+                { type: 'btn', text: '执行', class: 'n-btn-sm', onClick: runBatch },
+                { type: 'spacer' },
+                { type: 'btn', text: '新增站点', icon: 'plus', class: 'n-btn-primary', onClick: function () { showModal(null, '新增站点'); } }
+            ]
+        },
+        columns: [
+            { key: '_check', title: '', width: 42, templet: function (r) { return '<input type="checkbox" class="n-ck" data-check="' + r.id + '">'; } },
+            { key: 'id', title: 'ID', width: 64, sortable: true },
+            { key: 'name', title: '名称', width: 140, templet: function (r) { return '<span class="n-name">' + NAV.esc(r.name) + '</span>'; } },
+            { key: 'url', title: 'URL', width: 240, templet: function (r) {
+                return '<a class="n-url" href="' + NAV.esc(r.url) + '" target="_blank" rel="noopener noreferrer" title="' + NAV.esc(r.url) + '">' + NAV.esc(r.url) + '</a>';
+            } },
+            { key: 'category_name', title: '分类', width: 100, sortable: true },
+            { key: 'status', title: '状态', width: 90, templet: function (r) { return NAV.statusBadge(r.status); } },
+            { key: 'is_featured', title: '推荐', width: 70, align: 'center', templet: function (r) {
+                return r.is_featured ? '<span class="n-badge n-badge-orange">★ 推荐</span>' : '<span style="color:var(--n-text-3)">—</span>';
+            } },
+            { key: 'views', title: '浏览', width: 80, align: 'right', sortable: true },
+            { key: 'clicks', title: '点击', width: 80, align: 'right', sortable: true },
+            { key: 'created_at', title: '创建时间', width: 150, sortable: true, cls: 'n-cell-nowrap' },
+            { key: '_ops', title: '操作', width: 210, cls: 'n-cell-nowrap', templet: function (r) {
+                var h = '<button class="n-op" data-act="edit" data-id="' + r.id + '">编辑</button>';
+                statusOps(r).forEach(function (o) {
+                    h += '<button class="n-op ' + (o[0] === 'reject' ? 'n-op-danger' : o[0] === 'offline' ? 'n-op-warm' : '') + '" data-act="' + o[0] + '" data-id="' + r.id + '">' + o[1] + '</button>';
+                });
+                h += '<button class="n-op n-op-warm" data-act="feature" data-id="' + r.id + '">' + (r.is_featured ? '取消推荐' : '推荐') + '</button>';
+                h += '<button class="n-op n-op-danger" data-act="del" data-id="' + r.id + '">删除</button>';
+                return h;
+            } }
+        ]
+    });
+    if (!tb) return;
+
+    /* 工具条引用（分类下拉动态填充；data-f 已由构建器挂好） */
+    var bar = tb.element.querySelector('.n-toolbar');
+    var catSel = bar.querySelector('[data-f=cat]');
+    if (catSel) catSel.innerHTML = catOptions(true);
+    bar.insertAdjacentHTML('afterbegin', '<label class="n-check"><input type="checkbox" id="sitesCheckAll"><span>全选</span></label>');
+
+    function runBatch() {
+        var ids = Array.prototype.map.call(tb.element.querySelectorAll('[data-check]:checked'), function (el) { return el.getAttribute('data-check'); });
+        var action = bar.querySelector('#sitesBatchAction').value;
+        if (!ids.length || !action) { NAV.toast('请选择站点和批量操作', 'warn'); return; }
+        var labels = { publish: '上架', offline: '下架', set_featured: '设为推荐', unset_featured: '取消推荐', delete: '删除' };
+        NAV.confirm({ title: '批量' + labels[action], message: '确定对已选中的 ' + ids.length + ' 个站点执行此操作？', okText: labels[action], danger: action === 'delete' }, function () {
+            NAV.post(NAV.apiBase + '/sites.php', { action: 'batch', batch_action: action, ids: ids }).then(function (r) {
+                if (r && r.success) { NAV.toast(r.message || '操作完成'); tb.reload(false); }
+                else NAV.toast((r && r.message) || '操作失败', 'error');
+            });
+        });
+    }
+
+    bar.querySelector('#sitesCheckAll').addEventListener('change', function (e) {
+        tb.element.querySelectorAll('[data-check]').forEach(function (box) { box.checked = e.target.checked; });
+    });
+
+    /* 行内操作（事件委托，避免每次渲染重绑） */
+    tb.element.querySelector('tbody').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-act]');
+        if (!b) return;
+        var id = parseInt(b.getAttribute('data-id'), 10);
+        var act = b.getAttribute('data-act');
+        if (act === 'edit') { openEdit(id); return; }
+        if (act === 'del') {
+            NAV.confirm({ title: '删除站点', message: '删除后不可恢复，确定删除该站点？', okText: '删除', danger: true }, function () {
+                NAV.post(NAV.apiBase + '/sites.php', { action: 'delete', id: id }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '删除成功'); tb.reload(false); }
+                    else NAV.toast((r && r.message) || '删除失败', 'error');
+                });
+            });
+            return;
+        }
+        if (act === 'feature') {
+            NAV.post(NAV.apiBase + '/sites.php', { action: 'feature', id: id }).then(function (r) {
+                if (r && r.success) { NAV.toast(r.message || '已更新'); tb.reload(false); }
+                else NAV.toast((r && r.message) || '操作失败', 'error');
+            });
+            return;
+        }
+        if (act === 'publish' || act === 'reject' || act === 'offline') {
+            var map = { publish: 'published', reject: 'rejected', offline: 'offline' };
+            NAV.post(NAV.apiBase + '/sites.php', { action: 'status', id: id, status: map[act] }).then(function (r) {
+                if (r && r.success) { NAV.toast(r.message || '状态已更新'); tb.reload(false); }
+                else NAV.toast((r && r.message) || '操作失败', 'error');
+            });
+        }
+    });
+    tb.element.querySelector('tbody').addEventListener('change', function (e) {
+        if (e.target.matches('[data-check]') && !e.target.checked) {
+            var checkAll = bar.querySelector('#sitesCheckAll');
+            if (checkAll) checkAll.checked = false;
+        }
+    });
+
+    /* ---------- 新增 / 编辑弹窗 ---------- */
+    function formHtml(s) {
+        s = s || {};
+        var tags = (s.tags_array || []).join(',');
+        return '' +
+        '<div class="n-form-grid">' +
+            '<div class="n-field"><label class="n-label">站点名称<span class="n-req">*</span></label><input class="n-input" name="name" maxlength="100" value="' + NAV.esc(s.name || '') + '" placeholder="如：GitHub"></div>' +
+            '<div class="n-field"><label class="n-label">分类<span class="n-req">*</span></label><select class="n-select" name="category_id"><option value="">请选择分类</option>' + cats.map(function (c) { return '<option value="' + c.id + '"' + (s.category_id == c.id ? ' selected' : '') + '>' + NAV.esc(c.name) + '</option>'; }).join('') + '</select></div>' +
+            '<div class="n-field n-full"><label class="n-label">站点 URL<span class="n-req">*</span></label><input class="n-input" name="url" maxlength="500" value="' + NAV.esc(s.url || '') + '" placeholder="https://example.com"></div>' +
+            '<div class="n-field n-full"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="n-btn n-btn-sm n-btn-blue" id="btnFetchMeta">' + NAV.icon('refresh', 14) + ' 一键获取站点信息</button><span id="fetchMetaMsg" style="font-size:12.5px;color:var(--n-text-3)"></span></div><div style="font-size:12px;color:var(--n-text-3);margin-top:5px">自动抓取名称 / 简介 / 标签与四项权重（百度PC·移动·360·神马），确认后点保存</div></div>' +
+            '<div class="n-field n-full"><label class="n-label">站点描述</label><textarea class="n-textarea" name="description" maxlength="200" placeholder="一句话介绍（可留空）">' + NAV.esc(s.description || '') + '</textarea></div>' +
+            '<div class="n-field n-full"><label class="n-label">标签（逗号分隔）</label><input class="n-input" name="tags" value="' + NAV.esc(tags) + '" placeholder="开源, 代码托管"></div>' +
+            '<div class="n-field"><label class="n-label">状态</label><select class="n-select" name="status">' +
+                [['published', '已发布'], ['pending', '待审核'], ['rejected', '已驳回'], ['offline', '已下线']].map(function (o) { return '<option value="' + o[0] + '"' + ((s.status || 'published') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
+            '</select></div>' +
+            '<div class="n-field"><label class="n-label">推荐位</label><div style="height:32px;display:flex;align-items:center"><label class="n-check"><input type="checkbox" name="is_featured" value="1"' + (s.is_featured ? ' checked' : '') + '><span>设为推荐（首页展示）</span></label></div></div>' +
+            '<div class="n-field"><label class="n-label">PC 权重（0-10）</label><input class="n-input" type="number" name="br_pc" min="0" max="10" value="' + (s.br_pc != null ? s.br_pc : 5) + '"></div>' +
+            '<div class="n-field"><label class="n-label">移动权重（0-10）</label><input class="n-input" type="number" name="br_mobile" min="0" max="10" value="' + (s.br_mobile != null ? s.br_mobile : 5) + '"></div>' +
+            '<div class="n-field"><label class="n-label">360 权重（0-10）</label><input class="n-input" type="number" name="br_360" min="0" max="10" value="' + (s.br_360 != null ? s.br_360 : 5) + '"></div>' +
+            '<div class="n-field"><label class="n-label">神马权重（0-10）</label><input class="n-input" type="number" name="br_shenma" min="0" max="10" value="' + (s.br_shenma != null ? s.br_shenma : 5) + '"></div>' +
+        '</div>';
+    }
+
+    /* ---------- 一键获取站点信息（TDK + 权重） ----------
+     * 复用前台网关 /api/?endpoint=fetch-tdk（本地抓 title/description/keywords + 5118 权重）。
+     * 该接口 POST 会轮换会话 CSRF token 但不回传，故抓取结束后统一 resyncCsrf()，
+     * 避免随后「保存」因滑动窗口越界被 403。 */
+    function bindFetchMeta(body) {
+        var btn = body.querySelector('#btnFetchMeta');
+        var msg = body.querySelector('#fetchMetaMsg');
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+            var urlEl = body.querySelector('[name=url]');
+            var siteUrl = (urlEl && urlEl.value || '').trim();
+            if (!siteUrl) { NAV.toast('请先填写站点 URL', 'warn'); return; }
+            if (btn.disabled) return;
+            btn.disabled = true;
+            var old = btn.innerHTML;
+            btn.innerHTML = '抓取中…';
+            if (msg) msg.textContent = '';
+            fetch('/api/?endpoint=fetch-tdk', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'X-CSRF-Token': NAV.csrf()
+                },
+                body: JSON.stringify({ url: siteUrl })
+            }).then(function (r) { return r.json().catch(function () { return { success: false, message: '响应解析失败' }; }); })
+              .then(function (res) {
+                var ok = [], fail = [];
+                if (res && res.success) {
+                    var nameEl = body.querySelector('[name=name]');
+                    var descEl = body.querySelector('[name=description]');
+                    var tagEl  = body.querySelector('[name=tags]');
+                    // 名称仅在为空时回填，避免覆盖已手工设定的站名
+                    if (res.title && nameEl && !nameEl.value.trim()) { nameEl.value = res.title; ok.push('名称'); }
+                    if (res.description && descEl) { descEl.value = res.description; ok.push('简介'); }
+                    if (res.keywords && tagEl && !tagEl.value.trim()) { tagEl.value = res.keywords; ok.push('标签'); }
+                    ['br_pc', 'br_mobile', 'br_360', 'br_shenma'].forEach(function (k, idx) {
+                        var e = body.querySelector('[name=' + k + ']');
+                        if (e && res[k] !== undefined && res[k] !== null) {
+                            e.value = res[k];
+                            ok.push(['PC', '移动', '360', '神马'][idx] + '=' + res[k]);
+                        }
+                    });
+                } else {
+                    fail.push((res && res.message) || '获取失败');
+                }
+                if (msg) {
+                    msg.style.color = ok.length ? 'var(--n-primary)' : 'var(--n-danger)';
+                    msg.textContent = ok.length ? ('已获取：' + ok.join('、')) : fail.join('');
+                }
+                NAV.toast(ok.length ? '站点信息已填充' : (fail.join('') || '未获取到信息'), ok.length ? 'success' : 'warn');
+              })
+              .catch(function () {
+                if (msg) { msg.style.color = 'var(--n-danger)'; msg.textContent = '网络异常'; }
+                NAV.toast('抓取请求失败，请检查网络', 'error');
+              })
+              .then(function () {
+                // 无论成败，token 可能已被轮换，重同步后再恢复按钮
+                return NAV.resyncCsrf().catch(function () {});
+              })
+              .finally(function () { btn.disabled = false; btn.innerHTML = old; });
+        });
+    }
+
+    function openEdit(id) {
+        NAV.get(NAV.apiBase + '/sites.php', { action: 'get', id: id }).then(function (r) {
+            if (!r || !r.success || !r.data) { NAV.toast((r && r.message) || '读取站点失败', 'error'); return; }
+            showModal(r.data, '编辑站点');
+        });
+    }
+    function showModal(site, title) {
+        NAV.modal({
+            title: title,
+            width: 640,
+            content: formHtml(site),
+            onOpen: function (body) { bindFetchMeta(body); },
+            buttons: [
+                { text: '取消', onClick: function (close) { close(); } },
+                { text: '保存', class: 'n-btn-primary', onClick: function (close, body, btn) {
+                    var f = NAV.formData(body);
+                    if (site && site.id) f.id = site.id;
+                    if (!f.name.trim()) { NAV.toast('请填写站点名称', 'warn'); return; }
+                    if (!f.category_id) { NAV.toast('请选择分类', 'warn'); return; }
+                    if (!f.url.trim()) { NAV.toast('请填写站点 URL', 'warn'); return; }
+                    btn.disabled = true;
+                    NAV.post(NAV.apiBase + '/sites.php', Object.assign({ action: 'save' }, f)).then(function (r) {
+                        btn.disabled = false;
+                        if (r && r.success) { NAV.toast(r.message || '保存成功'); close(); tb.reload(false); }
+                        else { NAV.toast((r && r.message) || '保存失败', 'error'); }
+                    }).catch(function () { btn.disabled = false; });
+                } }
+            ]
+        });
+    }
+
+    /* 分类下拉（先拉分类再放行搜索，新增弹窗也要用） */
+    var catsReady = NAV.get(NAV.apiBase + '/categories.php', { action: 'list' }).then(function (r) {
+        if (r && r.success) {
+            cats = (r.data || []).map(function (c) { return { id: c.id, name: c.name }; });
+            if (catSel) catSel.innerHTML = catOptions(true);
+        }
+    });
+
+    /* 暴露给壳层（保留其它页面初始化钩子位） */
+    window.NAV_SITES_RELOAD = function () { tb.reload(); };
+
+    /* 跨页深链：#/sites?edit=123（如「用户反馈」里点反馈站点）直接打开编辑弹窗 */
+    var q = window.NAV_ROUTE_QUERY || '';
+    window.NAV_ROUTE_QUERY = '';
+    var mEdit = q.match(/(?:^|&)edit=(\d+)/);
+    if (mEdit) catsReady.then(function () { openEdit(parseInt(mEdit[1], 10)); });
+    else if (/(?:^|&)new=1(?:&|$)/.test(q)) catsReady.then(function () { showModal(null, '新增站点'); });
+})();
+</script>

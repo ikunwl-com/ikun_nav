@@ -26,7 +26,7 @@ $activeTab = isset($_GET['tab']) ? $_GET['tab'] : 'backup';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!Security::verifyCSRFToken(isset($_POST['csrf_token']) ? $_POST['csrf_token'] : '')) {
-        redirect('/admin/plugin.php?p=dbtool&err=' . urlencode('CSRF验证失败'));
+        redirect(adminUrl('plugin.php?p=dbtool&err=' . urlencode('CSRF验证失败')));
     }
 
     $action = isset($_POST['action']) ? $_POST['action'] : '';

@@ -22,7 +22,7 @@ $msgType = 'success';
 $action = $_POST['action'] ?? '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['create', 'update', 'delete'], true)) {
     if (!Security::verifyCSRFToken($_POST['csrf_token'] ?? '')) {
-        redirect('/admin/plugin.php?p=article&msg=csrf');
+        redirect(adminUrl('plugin.php?p=article&msg=csrf'));
     }
 
     switch ($action) {
@@ -59,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($action, ['create', 'updat
             break;
     }
 
-    redirect('/admin/plugin.php?p=article&ok=' . urlencode($msg));
+    redirect(adminUrl('plugin.php?p=article&ok=' . urlencode($msg)));
 }
 
 // ========== GET 消息显示 ==========
@@ -113,7 +113,7 @@ if ($msg) { adminAlert($msg, $msgType); }
 <div class="card">
     <div class="card-header flex-between-center">
         <span class="card-title"><?= $editArticle ? '编辑文章' : '发布新文章' ?></span>
-        <a href="/admin/plugin.php?p=article" class="btn btn-secondary"><i class="ti ti-arrow-left"></i> 返回列表</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article')) ?>" class="btn btn-secondary"><i class="ti ti-arrow-left"></i> 返回列表</a>
     </div>
     <form method="POST">
         <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
@@ -210,8 +210,8 @@ if ($msg) { adminAlert($msg, $msgType); }
     <div class="card-header flex-between-center">
         <span class="card-title">文章列表（共 <?= $total ?> 篇）</span>
         <div class="flex-center-gap-8">
-            <a href="/admin/plugin.php?p=article&action=settings" class="btn btn-secondary"><i class="ti ti-settings"></i> 设置</a>
-            <a href="/admin/plugin.php?p=article&action=new" class="btn btn-primary"><i class="ti ti-plus"></i> 发文章</a>
+            <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&action=settings')) ?>" class="btn btn-secondary"><i class="ti ti-settings"></i> 设置</a>
+            <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&action=new')) ?>" class="btn btn-primary"><i class="ti ti-plus"></i> 发文章</a>
         </div>
     </div>
     <table class="table" style="width:100%;border-collapse:collapse;">
@@ -236,7 +236,7 @@ if ($msg) { adminAlert($msg, $msgType); }
                     <?php // 已发布：标题直达前台详情页（新窗口）；未发布的详情页是 404，仍进编辑页 ?>
                     <a href="<?= Security::eAttr(Rewrite::url('article', ['id' => (int)$art['id']])) ?>" target="_blank" rel="noopener" title="前台查看"><?= Security::e($art['title']) ?></a>
                     <?php else: ?>
-                    <a href="/admin/plugin.php?p=article&action=edit&id=<?= (int)$art['id'] ?>" title="编辑文章"><?= Security::e($art['title']) ?></a>
+                    <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&action=edit&id=' . (int)$art['id'])) ?>" title="编辑文章"><?= Security::e($art['title']) ?></a>
                     <?php endif; ?>
                 </td>
                 <td style="padding:8px 10px;border:1px solid #e9ecef;">
@@ -253,7 +253,7 @@ if ($msg) { adminAlert($msg, $msgType); }
                     <?php if (($art['status'] ?? '') === 'published'): ?>
                     <a href="<?= Security::eAttr(Rewrite::url('article', ['id' => (int)$art['id']])) ?>" target="_blank" rel="noopener" class="btn btn-sm"><i class="ti ti-external-link"></i> 查看</a>
                     <?php endif; ?>
-                    <a href="/admin/plugin.php?p=article&action=edit&id=<?= (int)$art['id'] ?>" class="btn btn-sm"><i class="ti ti-edit"></i> 编辑</a>
+                    <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&action=edit&id=' . (int)$art['id'])) ?>" class="btn btn-sm"><i class="ti ti-edit"></i> 编辑</a>
                     <form method="POST" style="display:inline;" onsubmit="return confirm('确定删除文章「<?= Security::eAttr($art['title']) ?>」？')">
                         <input type="hidden" name="csrf_token" value="<?= Security::eAttr($_SESSION['csrf_token'] ?? '') ?>">
                         <input type="hidden" name="action" value="delete">
@@ -269,11 +269,11 @@ if ($msg) { adminAlert($msg, $msgType); }
     <?php if ($totalPages > 1): ?>
     <div class="flex-center-gap-8" style="padding:12px;border-top:1px solid #e9ecef;">
         <?php if ($page > 1): ?>
-        <a href="/admin/plugin.php?p=article&page=<?= $page - 1 ?>" class="btn btn-sm btn-secondary">上一页</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&page=' . ($page - 1))) ?>" class="btn btn-sm btn-secondary">上一页</a>
         <?php endif; ?>
         <span style="color:#666;font-size:13px;">第 <?= $page ?> / <?= $totalPages ?> 页</span>
         <?php if ($page < $totalPages): ?>
-        <a href="/admin/plugin.php?p=article&page=<?= $page + 1 ?>" class="btn btn-sm btn-secondary">下一页</a>
+        <a href="<?= Security::eAttr(adminUrl('plugin.php?p=article&page=' . ($page + 1))) ?>" class="btn btn-sm btn-secondary">下一页</a>
         <?php endif; ?>
     </div>
     <?php endif; ?>

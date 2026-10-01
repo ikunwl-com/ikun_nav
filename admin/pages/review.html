@@ -1,0 +1,133 @@
+<!-- admin-native · 提交审核 -->
+<div class="n-page-hd">
+    <h2>提交审核</h2>
+    <span class="n-tip">待审核站点：可单条或批量通过 / 驳回 / 删除，或编辑后通过</span>
+</div>
+<div id="reviewTable"></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    function checkAll(checked) {
+        document.querySelectorAll('#reviewTable [data-check]').forEach(function (c) { c.checked = checked; });
+    }
+    function selectedIds() {
+        var ids = [];
+        document.querySelectorAll('#reviewTable [data-check]:checked').forEach(function (c) { ids.push(c.getAttribute('data-check')); });
+        return ids;
+    }
+
+    function batch(kind) {
+        var ids = selectedIds();
+        if (!ids.length) { NAV.toast('请先勾选要操作的站点', 'warn'); return; }
+        var label = { approve: '通过', reject: '驳回', delete: '删除' }[kind];
+        NAV.confirm({
+            title: '批量' + label,
+            message: '确定对已选中的 ' + ids.length + ' 个站点执行「' + label + '」？',
+            okText: label, danger: kind === 'delete'
+        }, function () {
+            NAV.post(NAV.apiBase + '/review.php', { action: 'batch', batch_action: kind, ids: ids }).then(function (r) {
+                if (r && r.success) { NAV.toast(r.message || '操作完成'); tb.reload(false); }
+                else NAV.toast((r && r.message) || '操作失败', 'error');
+            });
+        });
+    }
+
+    var tb = NAV.table({
+        mount: '#reviewTable',
+        url: NAV.apiBase + '/review.php',
+        limit: 15,
+        toolbar: { items: [
+            { type: 'html', html: '<label class="n-check"><input type="checkbox" id="ckAll"><span>全选</span></label>' },
+            { type: 'btn', text: '批量通过', class: 'n-btn-primary n-btn-sm', onClick: function () { batch('approve'); } },
+            { type: 'btn', text: '批量驳回', class: 'n-btn n-btn-sm', onClick: function () { batch('reject'); } },
+            { type: 'btn', text: '批量删除', class: 'n-btn-danger n-btn-sm', onClick: function () { batch('delete'); } },
+            { type: 'spacer' },
+            { type: 'html', html: '<span style="font-size:12.5px;color:var(--n-text-3)">仅显示待审核站点</span>' }
+        ] },
+        columns: [
+            { key: '_ck', title: '', width: 40, templet: function (r) { return '<input type="checkbox" class="n-ck" data-check="' + r.id + '">'; } },
+            { key: 'name', title: '名称', width: 140, templet: function (r) { return '<span class="n-name">' + NAV.esc(r.name) + '</span>'; } },
+            { key: 'url', title: '网址', width: 200, templet: function (r) { return '<a class="n-url" href="' + NAV.esc(r.url) + '" target="_blank" rel="noopener noreferrer">' + NAV.esc(r.domain || r.url) + '</a>'; } },
+            { key: 'cat_name', title: '分类', width: 100 },
+            { key: 'description', title: '简介', templet: function (r) { return '<span style="color:var(--n-text-2)">' + NAV.esc((r.description || '').slice(0, 40)) + '</span>'; } },
+            { key: 'submit_email', title: '提交邮箱', width: 150, templet: function (r) { return '<span style="font-size:12.5px;color:var(--n-text-3)">' + NAV.esc(r.submit_email || '—') + '</span>'; } },
+            { key: 'created_date', title: '提交时间', width: 130, cls: 'n-cell-nowrap' },
+            { key: '_ops', title: '操作', width: 220, cls: 'n-cell-nowrap', templet: function (r) {
+                return '<button class="n-op" data-act="approve" data-id="' + r.id + '">通过</button>' +
+                    '<button class="n-op n-op-warm" data-act="edit" data-id="' + r.id + '">编辑通过</button>' +
+                    '<button class="n-op n-op-danger" data-act="reject" data-id="' + r.id + '">驳回</button>' +
+                    '<button class="n-op n-op-danger" data-act="del" data-id="' + r.id + '">删除</button>';
+            } }
+        ]
+    });
+    if (!tb) return;
+
+    document.getElementById('ckAll').onclick = function () { checkAll(this.checked); };
+
+    tb.element.querySelector('tbody').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-act]');
+        if (!b) return;
+        var id = parseInt(b.getAttribute('data-id'), 10);
+        var act = b.getAttribute('data-act');
+        if (act === 'edit') { openEdit(id); return; }
+        if (act === 'del') {
+            NAV.confirm({ title: '删除站点', message: '确定直接删除该待审核站点？', okText: '删除', danger: true }, function () {
+                NAV.post(NAV.apiBase + '/review.php', { action: 'delete', id: id }).then(done);
+            });
+            return;
+        }
+        var map = { approve: '通过', reject: '驳回' };
+        NAV.confirm({ title: '确认操作', message: '确定「' + map[act] + '」该站点？', okText: map[act], danger: act === 'reject' }, function () {
+            NAV.post(NAV.apiBase + '/review.php', { action: act, id: id }).then(done);
+        });
+    });
+
+    function done(r) {
+        if (r && r.success) { NAV.toast(r.message || '操作完成'); tb.reload(false); }
+        else NAV.toast((r && r.message) || '操作失败', 'error');
+    }
+
+    function openEdit(id) {
+        NAV.get(NAV.apiBase + '/review.php', { action: 'get', id: id }).then(function (r) {
+            if (!r || !r.success || !r.data) { NAV.toast((r && r.message) || '读取失败', 'error'); return; }
+            var s = r.data;
+            var cats = window.__NATIVE_CATS || [];
+            NAV.modal({
+                title: '编辑并通过',
+                width: 560,
+                content: '' +
+                '<div class="n-form-grid">' +
+                '<div class="n-field"><label class="n-label">站点名称<span class="n-req">*</span></label><input class="n-input" name="name" value="' + NAV.esc(s.name || '') + '"></div>' +
+                '<div class="n-field"><label class="n-label">分类<span class="n-req">*</span></label><select class="n-select" name="category_id">' +
+                    cats.map(function (c) { return '<option value="' + c.id + '"' + (s.category_id == c.id ? ' selected' : '') + '>' + NAV.esc(c.name) + '</option>'; }).join('') +
+                '</select></div>' +
+                '<div class="n-field n-full"><label class="n-label">站点 URL<span class="n-req">*</span></label><input class="n-input" name="url" value="' + NAV.esc(s.url || '') + '"></div>' +
+                '<div class="n-field n-full"><label class="n-label">简介</label><textarea class="n-textarea" name="description">' + NAV.esc(s.description || '') + '</textarea></div>' +
+                '<div class="n-field n-full"><label class="n-label">标签（逗号分隔）</label><input class="n-input" name="tags" value="' + NAV.esc((s.tags_array || s.tags || []).join(',')) + '"></div>' +
+                '</div>',
+                buttons: [
+                    { text: '取消', onClick: function (c) { c(); } },
+                    { text: '保存并通过', class: 'n-btn-primary', onClick: function (close, body, btn) {
+                        var f = NAV.formData(body); f.id = id;
+                        if (!f.name.trim() || !f.url.trim() || !f.category_id) { NAV.toast('名称/网址/分类均为必填', 'warn'); return; }
+                        btn.disabled = true;
+                        NAV.post(NAV.apiBase + '/review.php', Object.assign({ action: 'edit_approve' }, f)).then(function (r) {
+                            btn.disabled = false;
+                            if (r && r.success) { NAV.toast(r.message || '已通过'); close(); tb.reload(false); }
+                            else NAV.toast((r && r.message) || '失败', 'error');
+                        }).catch(function () { btn.disabled = false; });
+                    } }
+                ]
+            });
+        });
+    }
+
+    /* 分类缓存供「编辑通过」下拉使用 */
+    NAV.get(NAV.apiBase + '/categories.php', { action: 'list' }).then(function (r) {
+        if (r && r.success) window.__NATIVE_CATS = (r.data || []).map(function (c) { return { id: c.id, name: c.name }; });
+    });
+})();
+</script>

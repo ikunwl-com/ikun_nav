@@ -89,7 +89,7 @@ if (Plugin::isEnabled('wormhole')) {
     // 后台侧边栏钩子：注入虫洞联盟管理入口
     Plugin::registerHook('admin_sidebar', function () {
         $cls = ($GLOBALS['currentPage'] ?? '') === 'wormhole' ? 'active' : '';
-        echo '<a href="/admin/plugin.php?p=wormhole" class="nav-item ' . $cls . '"><i class="ti ti-world-question"></i><span>虫洞联盟</span></a>';
+        echo '<a href="' . Security::eAttr(adminUrl('plugin.php?p=wormhole')) . '" class="nav-item ' . $cls . '"><i class="ti ti-world-question"></i><span>虫洞联盟</span></a>';
     });
 
     // 底部导航：以前写死在 templates/default/footer.php 里判断是否启用本插件，
@@ -99,29 +99,29 @@ if (Plugin::isEnabled('wormhole')) {
         echo '<a href="' . Theme::eAttr(Rewrite::url('wormhole')) . '" target="_blank" class="primary" title="探索全联盟站点">🌀 虫洞联盟</a>';
     });
 
-    // 前台侧边栏钩子
+    // 前台入口：配置选择器时在 before_footer 输出并移动到目标元素。
     Plugin::registerHook('sidebar_bottom', 'plugin_wormhole_sidebar', 10);
+    Plugin::registerHook('before_footer', function () {
+        if (trim((string)Plugin::config('wormhole', 'mount_selector', '')) === '') return;
+        plugin_wormhole_sidebar(true);
+    });
 }
 
-/**
- * 侧边栏虫洞入口
- */
-function plugin_wormhole_sidebar(): void
+/** 输出虫洞联盟入口；选择器模式使用脚本挂载到主题指定元素。 */
+function plugin_wormhole_sidebar(bool $selectorMode = false): void
 {
+    if (!$selectorMode && trim((string)Plugin::config('wormhole', 'mount_selector', '')) !== '') return;
     $wormholeModel = new WormholeModel();
     $stats = $wormholeModel->getStats();
     $memberCount = (int)($stats['total_count'] ?? 0);
-
-    // 虫洞入口 URL：统一经核心路由生成（动态模式 /index.php?route=wormhole，伪静态 /wormhole/）
     $wormholeUrl = Rewrite::url('wormhole');
-    ?>
-    <!-- 虫洞联盟入口 -->
-    <div class="wormhole-entry">
-      <a href="<?= Theme::eAttr($wormholeUrl) ?>" class="sidebar-item wormhole-link" title="点击探索全联盟随机站点">
-        <i class="ti ti-world"></i>
-        <span>🌀 虫洞联盟</span>
-        <span class="wormhole-tag"><?= $memberCount > 0 ? $memberCount . '站' : '传送' ?></span>
-      </a>
-    </div>
-    <?php
+    $link = '<a href="' . Theme::eAttr($wormholeUrl) . '" class="sidebar-item wormhole-link" title="点击探索全联盟随机站点"><i class="ti ti-world"></i><span>🌀 虫洞联盟</span><span class="wormhole-tag">' . ($memberCount > 0 ? $memberCount . '站' : '传送') . '</span></a>';
+    $selector = trim((string)Plugin::config('wormhole', 'mount_selector', ''));
+    if ($selectorMode && $selector !== '') {
+        echo '<span class="plugin-mount-source plugin-wormhole-entry" hidden>' . $link . '</span>';
+        echo '<script>(function(){var s=' . json_encode($selector, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';try{var t=document.querySelector(s),e=document.querySelector(".plugin-wormhole-entry");if(t&&e){t.appendChild(e.firstElementChild);e.remove();}}catch(x){}})();</script>';
+    } else {
+        echo '<div class="wormhole-entry">' . $link . '</div>';
+    }
+
 }

@@ -1,0 +1,303 @@
+<!-- admin-native · 用户反馈 -->
+<div class="n-page-hd">
+    <h2>用户反馈</h2>
+    <span class="n-tip">前台访客通过 POST /api/feedback 提交的站点反馈，可在这里查看、筛选、处理与批量清理</span>
+</div>
+
+<div class="n-stat-grid" id="fbStats" style="margin-bottom:14px"></div>
+
+<div id="fbList"></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var NAV_ = NAV;
+    var state = { page: 1, limit: 20, total: 0, pages: 1, typeLabels: {}, statusLabels: {}, filters: { site: '', type: '', status: '' } };
+    var rows = [];
+
+    var TYPE_KEYS = ['url_change', 'broken', 'error', 'other'];
+    var STATUS_KEYS = ['pending', 'resolved', 'ignored'];
+
+    /* ---------- 统计卡片 ---------- */
+    function loadStats() {
+        NAV_.get(NAV_.apiBase + '/feedback.php', { action: 'stats' }).then(function (r) {
+            var d = (r && r.data) || {};
+            var el = document.getElementById('fbStats');
+            var cards = [
+                { v: d.total || 0, t: '反馈总数', c: 'var(--n-blue)',   i: 'mail' },
+                { v: d.pending || 0, t: '待处理', c: 'var(--n-warm)',   i: 'clock' },
+                { v: d.resolved || 0, t: '已处理', c: 'var(--n-primary)', i: 'check' },
+                { v: d.ignored || 0, t: '已忽略', c: 'var(--n-gray)',   i: 'eye' }
+            ];
+            el.innerHTML = cards.map(function (c) {
+                return '<div class="n-card n-fbstat">' +
+                    '<span class="n-fbstat-icon" style="background:' + c.c + '">' + NAV_.icon(c.i, 18) + '</span>' +
+                    '<span class="n-fbstat-body"><b class="v">' + NAV_.esc(String(c.v)) + '</b>' +
+                    '<span class="t">' + NAV_.esc(c.t) + '</span></span></div>';
+            }).join('');
+        });
+    }
+
+    /* ---------- 列表 ---------- */
+    function loadList() {
+        var p = { action: 'list', page: state.page, limit: state.limit };
+        if (state.filters.site) p.site = state.filters.site;
+        if (state.filters.type) p.type = state.filters.type;
+        if (state.filters.status) p.status = state.filters.status;
+
+        var mount = document.getElementById('fbList');
+        NAV_.get(NAV_.apiBase + '/feedback.php', p).then(function (r) {
+            if (!r || r.code !== 0) { mount.innerHTML = '<div class="n-card"><div class="n-card-bd" style="color:var(--n-danger)">加载失败</div></div>'; return; }
+            rows = r.data || [];
+            state.total = r.count || rows.length;
+            state.pages = r.pages || Math.max(1, Math.ceil(state.total / state.limit));
+            if (r.typeLabels) state.typeLabels = r.typeLabels;
+            if (r.statusLabels) state.statusLabels = r.statusLabels;
+            render(mount);
+        });
+    }
+
+    function typeLabel(k) { return state.typeLabels[k] || k; }
+    function statusLabel(k) { return state.statusLabels[k] || k; }
+    function statusBadgeCls(k) { return k === 'pending' ? 'n-badge-orange' : k === 'resolved' ? 'n-badge-green' : 'n-badge-gray'; }
+
+    function render(mount) {
+        mount.innerHTML = '';
+        var card = NAV_.el('div', 'n-card');
+
+        /* 工具条：搜索 + 类型 + 状态 + 操作按钮 */
+        var bar = NAV_.el('div', 'n-toolbar');
+        var typeOpts = '<option value="">全部类型</option>' + TYPE_KEYS.map(function (k) {
+            return '<option value="' + k + '"' + (state.filters.type === k ? ' selected' : '') + '>' + NAV_.esc(typeLabel(k)) + '</option>';
+        }).join('');
+        var statusOpts = '<option value="">全部状态</option>' + STATUS_KEYS.map(function (k) {
+            return '<option value="' + k + '"' + (state.filters.status === k ? ' selected' : '') + '>' + NAV_.esc(statusLabel(k)) + '</option>';
+        }).join('');
+        bar.innerHTML =
+            '<input class="n-input n-search" data-f="site" placeholder="搜索站点名 / 站点ID / 反馈内容" value="' + NAV_.esc(state.filters.site) + '">' +
+            '<select class="n-select" data-f="type">' + typeOpts + '</select>' +
+            '<select class="n-select" data-f="status">' + statusOpts + '</select>' +
+            '<button class="n-btn n-btn-primary" data-b="go">' + NAV_.icon('search', 14) + ' 筛选</button>' +
+            (state.filters.site || state.filters.type || state.filters.status ? '<button class="n-btn" data-b="reset">' + NAV_.icon('close', 14) + ' 重置</button>' : '') +
+            '<span class="n-spacer"></span>' +
+            '<span class="n-fbcount">共 ' + state.total + ' 条</span>';
+        card.appendChild(bar);
+
+        /* 批量条 */
+        var batch = NAV_.el('div', 'n-fb-batch');
+        batch.innerHTML =
+            '<label class="n-check"><input type="checkbox" data-b="all"> 全选本页</label>' +
+            '<span class="n-spacer"></span>' +
+            '<button class="n-btn n-btn-sm n-btn-primary" data-b="resolved">' + NAV_.icon('check', 13) + ' 批量已处理</button>' +
+            '<button class="n-btn n-btn-sm n-btn-warm" data-b="ignored">' + NAV_.icon('eye', 13) + ' 批量已忽略</button>' +
+            '<button class="n-btn n-btn-sm n-btn-danger" data-b="delete">' + NAV_.icon('trash', 13) + ' 批量删除</button>';
+        card.appendChild(batch);
+
+        /* 表格 */
+        var scroll = NAV_.el('div', 'n-table-scroll');
+        var tb = NAV_.el('table', 'n-table');
+        tb.innerHTML = '<thead><tr>' +
+            '<th style="width:34px"></th>' +
+            '<th style="width:56px">ID</th>' +
+            '<th style="width:120px">站点</th>' +
+            '<th style="width:80px">类型</th>' +
+            '<th>反馈内容</th>' +
+            '<th style="width:150px">联系邮箱</th>' +
+            '<th style="width:120px">IP</th>' +
+            '<th style="width:80px">状态</th>' +
+            '<th style="width:150px">时间</th>' +
+            '<th style="width:150px">操作</th>' +
+            '</tr></thead>';
+        var tbody = NAV_.el('tbody');
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="10" class="n-table-empty" style="padding:36px 0">暂无反馈</td></tr>';
+        }
+        rows.forEach(function (r) {
+            var siteCell;
+            if ((r.site_id | 0) > 0) {
+                siteCell = '<a href="#/sites?edit=' + (r.site_id | 0) + '">' + NAV_.esc(r.site_name || '（站点已删除）') + '</a>';
+            } else {
+                siteCell = '<span style="color:var(--n-text-3)">未关联站点</span>';
+            }
+            var content = String(r.content || '');
+            var shortContent = content.length > 60 ? content.substring(0, 60) + '…' : content;
+            var emailCell = r.email
+                ? '<a href="mailto:' + NAV_.esc(r.email) + '">' + NAV_.esc(r.email) + '</a>'
+                : '<span style="color:var(--n-text-3)">未填写</span>';
+            var tr = NAV_.el('tr');
+            tr.innerHTML =
+                '<td><input type="checkbox" class="row-check" data-id="' + r.id + '"></td>' +
+                '<td style="color:var(--n-text-3)">' + r.id + '</td>' +
+                '<td>' + siteCell + '</td>' +
+                '<td><span class="n-badge n-badge-blue">' + NAV_.esc(typeLabel(r.type)) + '</span></td>' +
+                '<td><div style="margin-bottom:2px">' + NAV_.esc(shortContent) + '</div>' +
+                    '<button class="n-op" data-act="detail" data-id="' + r.id + '">查看完整</button></td>' +
+                '<td style="color:var(--n-text-2)">' + emailCell + '</td>' +
+                '<td style="color:var(--n-text-3)">' + NAV_.esc(r.ip || '') + '</td>' +
+                '<td><span class="n-badge ' + statusBadgeCls(r.status) + '">' + NAV_.esc(statusLabel(r.status)) + '</span></td>' +
+                '<td style="color:var(--n-text-3);white-space:nowrap">' + NAV_.esc(r.created_at || '') + '</td>' +
+                '<td class="n-cell-nowrap">' +
+                    '<button class="n-op" data-act="resolved" data-id="' + r.id + '">已处理</button>' +
+                    '<button class="n-op n-op-warm" data-act="ignored" data-id="' + r.id + '">忽略</button>' +
+                    '<button class="n-op n-op-danger" data-act="delete" data-id="' + r.id + '">删除</button>' +
+                '</td>';
+            tbody.appendChild(tr);
+        });
+        tb.appendChild(tbody);
+        scroll.appendChild(tb);
+        card.appendChild(scroll);
+
+        /* 分页 */
+        if (state.pages > 1) {
+            var pager = NAV_.el('div', 'n-pager');
+            function pbtn(label, pg, dis, on) {
+                var b = NAV_.el('button', 'n-pg-btn' + (on ? ' on' : ''), NAV_.esc(String(label)));
+                b.type = 'button';
+                if (dis) b.disabled = true; else b.onclick = function () { state.page = pg; loadList(); };
+                pager.appendChild(b);
+            }
+            pbtn('‹', state.page - 1, state.page <= 1);
+            for (var i = 1; i <= state.pages; i++) {
+                if (state.pages > 7 && i > 2 && i < state.pages - 1 && Math.abs(i - state.page) > 1) {
+                    if (i === 3) pager.appendChild(NAV_.el('span', '', '<span style="padding:0 2px;color:var(--n-text-3)">…</span>'));
+                    continue;
+                }
+                pbtn(i, i, false, i === state.page);
+            }
+            pbtn('›', state.page + 1, state.page >= state.pages);
+            var info = NAV_.el('span', 'n-spacer', '');
+            info.textContent = '';
+            pager.appendChild(info);
+            card.appendChild(pager);
+        }
+
+        mount.appendChild(card);
+
+        /* 绑定：筛选 */
+        bar.querySelector('[data-b=go]').onclick = function () {
+            state.filters.site = bar.querySelector('[data-f=site]').value.trim();
+            state.filters.type = bar.querySelector('[data-f=type]').value;
+            state.filters.status = bar.querySelector('[data-f=status]').value;
+            state.page = 1; loadList();
+        };
+        bar.querySelector('[data-f=site]').onkeydown = function (e) { if (e.key === 'Enter') bar.querySelector('[data-b=go]').click(); };
+        if (bar.querySelector('[data-b=reset]')) bar.querySelector('[data-b=reset]').onclick = function () {
+            state.filters = { site: '', type: '', status: '' }; state.page = 1; loadList();
+        };
+
+        /* 绑定：全选 */
+        var allCb = batch.querySelector('[data-b=all]');
+        allCb.onclick = function () {
+            tbody.querySelectorAll('.row-check').forEach(function (c) { c.checked = allCb.checked; });
+        };
+
+        /* 绑定：批量 */
+        batch.querySelectorAll('[data-b=resolved],[data-b=ignored],[data-b=delete]').forEach(function (btn) {
+            btn.onclick = function () {
+                var ids = [];
+                tbody.querySelectorAll('.row-check:checked').forEach(function (c) { ids.push(parseInt(c.getAttribute('data-id'), 10)); });
+                if (!ids.length) { NAV_.toast('请先勾选要操作的反馈', 'warn'); return; }
+                var act = btn.getAttribute('data-b');
+                var label = act === 'delete' ? '批量删除' : '批量标记为「' + statusLabel(act) + '」';
+                NAV_.confirm({ title: '批量操作', message: '确定对 ' + ids.length + ' 条反馈执行「' + label + '」？', okText: '执行', danger: act === 'delete' }, function () {
+                    NAV_.post(NAV_.apiBase + '/feedback.php', { action: 'batch', ids: ids, status: act }).then(function (r) {
+                        if (r && r.success) { NAV_.toast(r.message || '操作完成'); refreshAll(); }
+                        else NAV_.toast((r && r.message) || '操作失败', 'error');
+                    });
+                });
+            };
+        });
+
+        /* 绑定：行内操作 */
+        tbody.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-act]');
+            if (!b) return;
+            var id = parseInt(b.getAttribute('data-id'), 10);
+            var act = b.getAttribute('data-act');
+            if (act === 'detail') { openDetail(id); return; }
+            if (act === 'delete') {
+                NAV_.confirm({ title: '删除反馈', message: '确定删除这条反馈？删除后不可恢复', okText: '删除', danger: true }, function () {
+                    NAV_.post(NAV_.apiBase + '/feedback.php', { action: 'delete', id: id }).then(function (r) {
+                        if (r && r.success) { NAV_.toast(r.message || '已删除'); refreshAll(); }
+                        else NAV_.toast((r && r.message) || '删除失败', 'error');
+                    });
+                });
+                return;
+            }
+            /* resolved / ignored */
+            NAV_.post(NAV_.apiBase + '/feedback.php', { action: 'status', id: id, status: act }).then(function (r) {
+                if (r && r.success) { NAV_.toast(r.message || '已更新'); refreshAll(); }
+                else NAV_.toast((r && r.message) || '操作失败', 'error');
+            });
+        });
+    }
+
+    /* ---------- 详情弹窗 ---------- */
+    function openDetail(id) {
+        NAV_.get(NAV_.apiBase + '/feedback.php', { action: 'detail', id: id }).then(function (r) {
+            if (!r || !r.success || !r.data) { NAV_.toast('反馈不存在或已被删除', 'error'); return; }
+            var d = r.data;
+            var tl = r.typeLabels || state.typeLabels;
+            var sl = r.statusLabels || state.statusLabels;
+            var siteHtml = (d.site_id | 0) > 0
+                ? '<a href="#/sites?edit=' + (d.site_id | 0) + '">' + NAV_.esc(d.site_name || '（站点已删除）') + '</a> <span style="color:var(--n-text-3)">（ID ' + (d.site_id | 0) + '）</span>'
+                : '<span style="color:var(--n-text-3)">未关联站点</span>';
+            var stKey = String(d.status);
+            var body =
+                '<table class="n-kv"><tbody>' +
+                '<tr><th>反馈站点</th><td>' + siteHtml + '</td></tr>' +
+                '<tr><th>类型</th><td><span class="n-badge n-badge-blue">' + NAV_.esc(tl[d.type] || d.type) + '</span></td></tr>' +
+                '<tr><th>状态</th><td><span class="n-badge ' + statusBadgeCls(stKey) + '">' + NAV_.esc(sl[stKey] || stKey) + '</span></td></tr>' +
+                '<tr><th>反馈内容</th><td style="white-space:pre-wrap;line-height:1.7">' + NAV_.esc(d.content || '') + '</td></tr>' +
+                '<tr><th>联系邮箱</th><td>' + (d.email ? '<a href="mailto:' + NAV_.esc(d.email) + '">' + NAV_.esc(d.email) + '</a>' : '<span style="color:var(--n-text-3)">未填写</span>') + '</td></tr>' +
+                '<tr><th>提交 IP</th><td style="color:var(--n-text-2)">' + NAV_.esc(d.ip || '') + '</td></tr>' +
+                '<tr><th>提交时间</th><td style="color:var(--n-text-2)">' + NAV_.esc(d.created_at || '') + '</td></tr>' +
+                '</tbody></table>';
+            var hist = '';
+            if (r.history && r.history.length) {
+                hist = '<div class="n-fb-hist-title">该站点的历史反馈（' + r.history.length + '）</div><table class="n-table"><thead><tr>' +
+                    '<th style="width:52px">ID</th><th style="width:80px">类型</th><th>内容</th><th style="width:80px">状态</th><th style="width:140px">时间</th></tr></thead><tbody>';
+                r.history.forEach(function (h) {
+                    hist += '<tr><td>' + h.id + '</td>'
+                        + '<td>' + NAV_.esc((tl[h.type] || h.type)) + '</td>'
+                        + '<td>' + NAV_.esc(String(h.content || '').substring(0, 40)) + '</td>'
+                        + '<td><span class="n-badge ' + statusBadgeCls(h.status) + '">' + NAV_.esc(sl[h.status] || h.status) + '</span></td>'
+                        + '<td style="color:var(--n-text-3)">' + NAV_.esc(h.created_at || '') + '</td></tr>';
+                });
+                hist += '</tbody></table>';
+            }
+            NAV_.modal({
+                title: '反馈详情 #' + d.id,
+                width: 640,
+                content: body + hist,
+                buttons: [
+                    { text: '关闭', onClick: function (c) { c(); } },
+                    { text: '标记已忽略', class: 'n-btn-warm', onClick: function (close, bodyEl, btn) {
+                        btn.disabled = true;
+                        NAV_.post(NAV_.apiBase + '/feedback.php', { action: 'status', id: d.id, status: 'ignored' }).then(function (rr) {
+                            btn.disabled = false;
+                            if (rr && rr.success) { NAV_.toast(rr.message || '已更新'); close(); refreshAll(); }
+                            else NAV_.toast((rr && rr.message) || '操作失败', 'error');
+                        });
+                    } },
+                    { text: '标记已处理', class: 'n-btn-primary', onClick: function (close, bodyEl, btn) {
+                        btn.disabled = true;
+                        NAV_.post(NAV_.apiBase + '/feedback.php', { action: 'status', id: d.id, status: 'resolved' }).then(function (rr) {
+                            btn.disabled = false;
+                            if (rr && rr.success) { NAV_.toast(rr.message || '已更新'); close(); refreshAll(); }
+                            else NAV_.toast((rr && rr.message) || '操作失败', 'error');
+                        });
+                    } }
+                ]
+            });
+        });
+    }
+
+    function refreshAll() { loadStats(); loadList(); }
+
+    loadStats();
+    loadList();
+})();
+</script>

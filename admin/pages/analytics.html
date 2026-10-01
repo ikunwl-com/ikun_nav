@@ -1,0 +1,74 @@
+<!-- admin-native · 数据统计 -->
+<div class="n-page-hd">
+    <h2>数据统计</h2>
+    <span class="n-tip">分类分布 · 权重分布 · 热门 Top10 · 近 30 天趋势</span>
+</div>
+<div class="n-stat-grid" id="anStats"></div>
+<div class="n-an-cols">
+    <div class="n-card">
+        <div class="n-card-hd">近 30 天提交趋势</div>
+        <div class="n-card-bd" id="anTrend"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">分类站点分布</div>
+        <div class="n-card-bd" id="anCat"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">权重分布（百度PC）</div>
+        <div class="n-card-bd" id="anWeight"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">热门点击 Top10</div>
+        <div class="n-card-bd" id="anClick"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">热门浏览 Top10</div>
+        <div class="n-card-bd" id="anView"></div>
+    </div>
+</div>
+
+<style>
+.n-an-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 14px; }
+.n-wgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; text-align: center; }
+.n-wcell { border-radius: 8px; padding: 14px 6px; }
+.n-wcell .v { font-size: 20px; font-weight: 700; display: block; }
+.n-wcell .t { font-size: 12px; color: var(--n-text-2); }
+</style>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    NAV.get(NAV.apiBase + '/analytics.php').then(function (r) {
+        if (!r || !r.success) { document.getElementById('anStats').innerHTML = '<div class="n-card"><div class="n-card-bd n-empty">加载失败</div></div>'; return; }
+        var d = r.data, F = NAV.chart.fmtNum;
+        function stat(v, t, s) { return '<div class="n-card n-stat"><span class="v" style="' + (s || '') + '">' + v + '</span><span class="t">' + t + '</span></div>'; }
+        document.getElementById('anStats').innerHTML =
+            stat(d.published, '已发布站点', 'color:var(--n-primary)') +
+            stat(d.total, '站点总数') +
+            stat(F(d.totalViews), '总浏览量') +
+            stat(F(d.totalClicks), '总点击量') +
+            stat(d.ctr + '%', '整体点击率 CTR', 'color:var(--n-blue)') +
+            stat(d.featured, '推荐位');
+
+        document.getElementById('anTrend').innerHTML = NAV.chart.trend(d.monthlyTrend || []);
+
+        document.getElementById('anCat').innerHTML = NAV.chart.bar(
+            (d.catDistribution || []).map(function (c) { return { name: c.name, pct: c.pct, count: c.count }; })
+        );
+
+        var w = d.weight || {};
+        document.getElementById('anWeight').innerHTML =
+            '<div class="n-wgrid">' +
+            '<div class="n-wcell" style="background:var(--n-primary-soft)"><span class="v" style="color:var(--n-primary)">' + (w.high || 0) + '</span><span class="t">高 (≥8)</span></div>' +
+            '<div class="n-wcell" style="background:var(--n-blue-soft)"><span class="v" style="color:var(--n-blue)">' + (w.mid || 0) + '</span><span class="t">中 (4-7)</span></div>' +
+            '<div class="n-wcell" style="background:var(--n-warm-soft)"><span class="v" style="color:#d48806">' + (w.low || 0) + '</span><span class="t">低 (1-3)</span></div>' +
+            '<div class="n-wcell" style="background:var(--n-gray-soft)"><span class="v" style="color:var(--n-gray)">' + (w.zero || 0) + '</span><span class="t">无 (0)</span></div>' +
+            '</div>';
+
+        document.getElementById('anClick').innerHTML = NAV.chart.rank((d.topClicked || []).map(function (s) { return { name: s.name, value: s.clicks }; }), '');
+        document.getElementById('anView').innerHTML = NAV.chart.rank((d.topViewed || []).map(function (s) { return { name: s.name, value: s.views }; }), '');
+    });
+})();
+</script>

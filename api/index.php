@@ -408,7 +408,7 @@ function api_submit(): void
         }
     }
 
-    // 提交前置闸门：插件可一票否决（如 multiuser 的会员权限矩阵要求“某等级以上才能提交站点”）
+    // 提交前置闸门：插件可一票否决（如会员/权限类插件要求“某等级以上才能提交站点”）
     $submitGate = Plugin::filter('site_submit_allow', ['allow' => true, 'reason' => ''], [[
         'uid'         => class_exists('MultiUser') ? (int)MultiUser::id() : 0,
         'ip'          => $ip,

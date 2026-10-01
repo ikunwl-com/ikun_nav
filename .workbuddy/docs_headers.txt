@@ -1,8 +1,0 @@
-HTTP/1.1 200 OK
-Server: nginx/1.15.11
-Date: Sun, 20 Sep 2026 09:16:11 GMT
-Content-Type: text/html; charset=UTF-8
-Transfer-Encoding: chunked
-Connection: keep-alive
-X-Powered-By: PHP/8.0.2
-

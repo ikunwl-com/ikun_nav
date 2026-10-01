@@ -255,7 +255,7 @@ $docBase = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') 
           &nbsp;&nbsp;&nbsp;&nbsp;<span class="comment">（伪静态解析与生成在 Rewrite.php，Sitemap 生成在 SitemapModel.php，均为核心自带功能；虫洞模型与检测脚本已迁入 plugins/wormhole/，core/ 不再保留插件代码）</span><br>
           &nbsp;&nbsp;<span class="dir">templates/</span> <span class="comment">主题目录（可含 modules.json 声明主题自带模块）</span><br>
           &nbsp;&nbsp;&nbsp;&nbsp;<span class="dir">default/</span> <span class="comment">默认主题（index/category/site/search/submit/error/404 等；文章页模板随 article 插件自带，虫洞前台在根目录 /wormhole/）</span><br>
-          &nbsp;&nbsp;<span class="dir">plugins/</span> <span class="comment">插件目录（ad/article/auto-alt/auto-link/dbtool/lightbox/multiuser/notify/submit/vditor/wormhole）</span><br>
+          &nbsp;&nbsp;<span class="dir">plugins/</span> <span class="comment">插件目录（ad/article/auto-alt/auto-link/dbtool/lightbox/notify/payment/submit/vditor/wormhole）</span><br>
           &nbsp;&nbsp;<span class="dir">admin/</span> <span class="comment">后台管理（settings.php/plugins.php/themes.php/modules.php/api_keys.php/plugin.php 等）</span><br>
           &nbsp;&nbsp;<span class="dir">api/</span> <span class="comment">API 接口入口（index.php 分发，含 open/* 开放接口）</span><br>
           &nbsp;&nbsp;<span class="dir">assets/</span> <span class="comment">全局静态资源（css/tabler 图标字体等）</span><br>
@@ -319,10 +319,10 @@ $docBase = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') 
           <tbody>
             <tr><td><code>articles</code></td><td>article</td><td>文章（标题、slug、内容、分类、标签、状态、浏览）</td></tr>
             <tr><td><code>notify_logs</code></td><td>notify</td><td>邮件发送记录（审核结果邮件字段 submit_email 属核心 sites 表，notify 仅为读取方）</td></tr>
-            <tr><td colspan="3" class="text-muted">multiuser 另有 13 张表（<code>multiuser_users</code> / <code>multiuser_user_meta</code> / <code>multiuser_vip_tier</code> / <code>multiuser_level_title</code> …），见 6.11。</td></tr>
+            <tr><td colspan="3" class="text-muted">payment 另有 1 张表（<code>payment_order</code>），见 6.11。</td></tr>
           </tbody>
         </table>
-        <p><strong>自建表命名规范</strong>：一律 <code>{前缀}{插件key}[_{业务名}]</code>（如 <code>multiuser_users</code>、<code>articles</code>）。插件 key 由插件系统保证唯一，拿它作命名空间可避免两个插件都想要 <code>users</code> 而撞表；不要用 <code>mu_</code> 一类简称（简称仍可能撞，且要额外维护映射）。2026-09-20 起 multiuser 已由通用名统一为 <code>multiuser_*</code>，老站升级时由 <code>install/upgrade_v2.php</code> 的「插件表命名统一」自动 <code>RENAME TABLE</code>（带行数与自增核对，核对不通过绝不删旧表）。</p>
+        <p><strong>自建表命名规范</strong>：一律 <code>{前缀}{插件key}[_{业务名}]</code>（如 <code>payment_order</code>、<code>articles</code>）。插件 key 由插件系统保证唯一，拿它作命名空间可避免两个插件都想要 <code>users</code> 而撞表；不要用 <code>mu_</code> 一类简称（简称仍可能撞，且要额外维护映射）。2026-09-20 起 multiuser 已由通用名统一为 <code>multiuser_*</code>，老站升级时由 <code>install/upgrade_v2.php</code> 的「插件表命名统一」自动 <code>RENAME TABLE</code>（带行数与自增核对，核对不通过绝不删旧表）。</p>
       </section>
 
       <section id="ch2-4" class="doc-section">
@@ -487,9 +487,8 @@ $docBase = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') 
         <p><strong>约定（2026-09-19 起）：插件不在前台主题页面自动注入功能性内容</strong>（收藏按钮、账户入口这类）。
         需要展示什么，主题开发者在模板里自己插一行 —— 插件提供"拿来即用"的模板函数，
         并要求主题配合 <code>function_exists()</code> 使用（插件停用/模块关闭时函数不存在，页面不能报错）。
-        例如收藏按钮：<code>&lt;?php if (function_exists('mu_favorite_button')) echo mu_favorite_button($site, 'btn-refresh'); ?&gt;</code>
-        （传了第二个参数时外观完全交给主题的 class，插件只负责图标切换与 AJAX 请求）；
-        账户入口：<code>mu_account_widget(true, 'tr')</code>（后台开启"自动悬浮"时则无需调用）。</p>
+        例如：<code>&lt;?php if (function_exists('插件提供的函数')) echo 插件提供的函数($site); ?&gt;</code>
+        —— 插件停用后函数不存在，<code>function_exists()</code> 直接短路，页面不会报错。</p>
         <h3>前台模板钩子（主题开发必放）</h3>
         <table>
           <thead><tr><th>钩子名</th><th>所在文件 / 位置</th><th>参数</th><th>用途示例</th></tr></thead>
@@ -602,7 +601,7 @@ echo renderPagination($page, $totalPages, $pgTemplate);
         <p><code>Rewrite::url()</code> 与 <code>Theme::url()</code> 等价，插件或 PHP 逻辑中可直接使用 <code>Rewrite::url()</code>；<code>Theme::asset()</code> 返回 <code>/templates/{当前主题}/{file}</code> 形式的路径。</p>
         <div class="tip">
           <div class="tip-title">上表之外的 URL 类型</div>
-          <p><code>wormhole</code> / <code>article_list</code> / <code>article</code> / <code>mu_*</code> 等全部由对应插件启用后经 <code>rewrite_routes</code> 注册 —— 插件停用即消失（伪静态设置表单项、URL 生成、路径解析三处同步生效，不需要改核心）；submit（提交收录）2026-09-20 起已收归核心，不属于插件。插件也可以注册全新的 URL 类型（如 multiuser 的 <code>/user/login/</code>、<code>/ucenter/</code>），注册后同样用 <code>Theme::url('路由key', [...])</code> / <code>Rewrite::url()</code> 生成。插件自定义路由的注册方式见 <a href="#ch4-9">4.9 插件自定义路由（伪静态）</a>。</p>
+          <p><code>wormhole</code> / <code>article_list</code> / <code>article</code> / <code>ucenter_*</code> 等全部由对应插件启用后经 <code>rewrite_routes</code> 注册 —— 插件停用即消失（伪静态设置表单项、URL 生成、路径解析三处同步生效，不需要改核心）；submit（提交收录）2026-09-20 起已收归核心，不属于插件。插件也可以注册全新的 URL 类型（如 multiuser 的 <code>/user/login/</code>、<code>/ucenter/</code>），注册后同样用 <code>Theme::url('路由key', [...])</code> / <code>Rewrite::url()</code> 生成。插件自定义路由的注册方式见 <a href="#ch4-9">4.9 插件自定义路由（伪静态）</a>。</p>
         </div>
       </section>
 
@@ -1480,7 +1479,7 @@ Plugin::addFilter('route_dispatch', function ($handled, $route) {
         <h3>参考实现（内置代码）</h3>
         <ul>
           <li><code>plugins/article/include.php</code>：固定路径（<code>articles/</code>）+ 带占位符（<code>article/{%id%}/</code>）混合注册，key 与核心一致实现无缝兼容</li>
-          <li><code>plugins/multiuser/include.php</code>：批量注册多个路由（<code>/user/login/</code>、<code>/ucenter/</code>、<code>/ucenter/{模块}/</code>），<code>route_dispatch</code> 认领后转交统一控制器；同时保留旧 query 参数入口做兼容</li>
+          <li><strong>批量注册</strong>：一个插件在 <code>rewrite_routes</code> 里一次注册多条（固定路径 + 带占位符混合），<code>route_dispatch</code> 认领后转交统一控制器；同时保留旧 query 参数入口做兼容</li>
           <li><code>plugins/wormhole/include.php</code>：最简单的单固定路径注册（submit 原属此类，已收归核心）</li>
         </ul>
         <h3>页面怎么渲染：插件自带模板 + 错误出口</h3>
@@ -1605,7 +1604,7 @@ Plugin::addFilter('module_styles', function ($css) {
           <div class="tip-title">重复域名拦截（submit_dedup，默认开启）</div>
           <p>同一个域名已存在「已发布」或「待审核」记录时，<strong>前台提交、开放 API 发布、后台新增/编辑站点</strong>三处都会被拦下（HTTP 409）。判重由核心 <code>SiteModel::findDuplicateSite()</code> 统一处理：自动忽略协议、<code>www</code> 前缀、端口、末尾斜杠与大小写，编辑已有站点时会把自己排除在外。拦截日志写在 <code>site_submit</code> 频道。需要收录同一域名下的多个栏目页时，临时关闭本开关即可。</p>
         </div>
-        <p>扩展点：<code>site_submit_allow</code> 过滤器（提交前置闸门，multiuser 用它做「某等级以上才能提交」）、<code>site_submitted</code> 钩子（提交成功后触发，notify 插件监听发信）。</p>
+        <p>扩展点：<code>site_submit_allow</code> 过滤器（提交前置闸门，会员/权限类插件可用它做「某等级以上才能提交」）、<code>site_submitted</code> 钩子（提交成功后触发，notify 插件监听发信）。</p>
       </section>
 
       <section id="ch5-4" class="doc-section">
@@ -1757,7 +1756,7 @@ Plugin::addFilter('module_styles', function ($css) {
             <tr><td>图片ALT (auto-alt)</td><td>自动给无 alt 的 img 补填描述</td><td>无数据库影响</td><td>after_footer</td></tr>
             <tr><td>邮箱通知 (notify)</td><td>SMTP 邮件：提交 / 审核 / 反馈事件自动通知</td><td>notify_logs 表 + sites.submit_email 字段 + 配置</td><td>site_submitted / site_approved / site_rejected / feedback_submitted（入口：插件管理页）</td></tr>
             <tr><td>数据库备份 (dbtool)</td><td>一键备份 / 恢复 / 下载 / 导入数据库 SQL</td><td>无自建表</td><td>无（后台经插件管理「管理」按钮进入）</td></tr>
-            <tr><td>多用户 / 用户中心 (multiuser)</td><td>前台注册登录、个人中心、<strong>会员等级体系</strong>、积分、钱包充值、签到关注收藏、站点认领、邮箱 / 手机 / 实名认证</td><td>multiuser_users / multiuser_user_meta / multiuser_vip_tier / multiuser_level_title 等 13 张表 + sites.mu_user_id + 配置</td><td>after_header、after_content、site_submitted、site_submit_allow、admin_sidebar、log_channels（详见 6.11）</td></tr>
+            <tr><td>支付中心 (payment)</td><td>全站统一收款：支付宝官方 / 易支付 / 第三方渠道、订单与异步通知，供其它插件下单收款</td><td>payment_order 表 + 配置</td><td>payment_paid、payment_order_created、payment_providers、log_channels（详见 6.11）</td></tr>
           </tbody>
         </table>
         <p>钩子列 = 插件实际注册的钩子；主题需要为前台钩子保留调用点（见 3.5），后台钩子（admin_*）由系统页面自动触发。</p>
@@ -1788,12 +1787,12 @@ Plugin::addFilter('module_styles', function ($css) {
         <h2>6.3 文章发布 (article)</h2>
         <p>启用后前台出现文章列表/详情页（路由 <code>article_list</code> / <code>article</code>，模板 <code>article_list.php</code> / <code>article_detail.php</code>），侧边栏注入「文章专栏」入口；后台侧边栏出现「文章管理」入口（<code>/admin/plugin.php?p=article</code>，plugins/article/admin.php）。列表里<strong>已发布文章的标题直达前台详情页</strong>（新窗口），草稿/待审核仍进编辑页。支持分类、标签、发布/草稿/待审状态与浏览量统计；编辑器支持扩展钩子（<code>article_editor_before</code> / <code>article_editor_after</code>）供其他插件加字段。</p>
         <p>数据库：<code>articles</code> 表（title、slug、content(HTML)、excerpt、author、category、tags、status、views、<code>user_id</code>（投稿用户，0=管理员创建）、created_at、updated_at）。默认配置：<code>plugin_article_per_page</code>（列表每页条数）、<code>plugin_article_uc_enable</code>（用户中心对接开关，默认开）、<code>plugin_article_uc_mode</code>（投稿模式：review 待审核 / direct 直接发布，默认 review）。</p>
-        <p><strong>用户中心对接（需 multiuser 插件）</strong>：按 multiuser 用户基座的插槽契约对接（不修改用户中心本体），登录用户在用户中心多出两个入口 ——</p>
+        <p><strong>用户中心对接（原需 multiuser 插件，该插件 2026-10-01 已下线，此对接暂不生效）</strong>：按用户基座的插槽契约对接（不修改用户中心本体），登录用户在用户中心多出两个入口 ——</p>
         <ul>
           <li><strong>发表文章</strong>（<code>?action=article_publish</code>）：与后台同一套表单字段；textarea 仍是 <code>article-content</code> 挂载点并触发编辑器钩子，vditor 等编辑器插件在用户中心自动生效。默认提交进<strong>待审核</strong>，站长在后台文章列表改为「已发布」才对外可见（可在设置页切为「直接发布」）。</li>
           <li><strong>文章管理</strong>（<code>?action=article_manage</code>）：只看自己的投稿，待审核的可随时编辑 / 删除；<strong>已发布的内容归站点</strong>，用户不可再改删，需联系站长。</li>
         </ul>
-        <p>投稿权限走能力决策 <code>article.submit</code>（默认登录即可），其他插件可用 <code>mu_user_can</code> 过滤器追加限制（如实名后才能投稿）；发表动作带频次限制（每用户每小时 10 篇）。</p>
+        <p>投稿权限走能力决策 <code>article.submit</code>（默认登录即可），其他插件可用权限类过滤器追加限制（如实名后才能投稿；原 <code>mu_user_can</code> 随 multiuser 下线已不存在）；发表动作带频次限制（每用户每小时 10 篇）。</p>
         <table>
           <thead><tr><th>钩子</th><th>位置</th><th>说明</th></tr></thead>
           <tbody>
@@ -1977,68 +1976,50 @@ Plugin::addFilter('module_styles', function ($css) {
       </section>
 
       <section id="ch6-11" class="doc-section">
-        <h2>6.11 多用户 / 用户中心 (multiuser)</h2>
-        <p>为前台提供完整多用户体系：<strong>用户基座</strong>（注册 / 登录 / 登出、个人中心、账号设置、提交站点自动归属、右上角账户入口、后台用户管理）+ <strong>会员模块</strong>（<strong>会员等级体系</strong>、积分、虚拟币钱包、每日签到、关注粉丝好友、收藏、我的站点与认领、邮箱 / 手机 / 实名认证、扩展资料）+ <strong>内置服务</strong>（短信验证码、实名自动核验、支付充值）。</p>
-        <p>用户中心导航统一收口在<strong>顶栏右上角「头像 + 昵称」下拉</strong>（概览 / 账号设置 / 各模块 / 插件对接项 / 我的主页 / 返回首页 / 退出登录），页面内不再重复渲染 Tab 条；三处入口（顶栏下拉、站点头部组件、插件挂载点）共用同一份数据源 <code>mu_nav_items()</code>。手机端（≤640px）该下拉会自动变成<strong>底部弹层</strong>（遮罩 + 上滑动画 + 锁背景滚动），单手可及。</p>
-        <p>用户中心<strong>不加载主题的 CSS</strong>，页面样式全部来自 <code>.mu-*</code> 自带 class（插件渲染整页时请只用这套 class；后台页面不受影响）。列表图片一律 <code>loading="lazy" decoding="async"</code>，头像走 <code>mu_avatar_html()</code>（骨架 → 淡入 → 失败回落首字母）。</p>
-        <p>设计底线：<strong>不修改 <code>core/</code> 任何文件、不向网站根目录写任何文件</strong>，全部内容都在 <code>plugins/multiuser/</code> 内，可整体拷贝或整体删除。</p>
+        <h2>6.11 支付中心 (payment)</h2>
+        <p>全站统一的<strong>收款通道</strong>。本插件只管「收钱」——建单、跳收银台、验签、标记已支付、广播结果；
+          「收钱之后干什么」（加币、发货、开通会员、开权限）由下单的业务插件在自己的 <code>payment_paid</code> 钩子里完成，两边不耦合。</p>
+        <p>内置渠道：<strong>支付宝官方</strong>（RSA2，PC 自动走电脑网站支付、手机 UA 自动走手机网站支付）、
+          <strong>易支付</strong>（彩虹协议，可选支付宝 / 微信 / QQ 钱包）。第三方渠道经 <code>payment_providers</code> 过滤器注册，无需改本插件代码。</p>
+        <p>设计底线：<strong>不修改 <code>core/</code> 任何文件、不向网站根目录写任何文件</strong>，全部内容都在 <code>plugins/payment/</code> 内。</p>
 
-        <h3>前台入口（三种 URL 模式自动适配）</h3>
+        <h3>回调入口（<code>/plugins/payment/public/callback.php</code>）</h3>
         <table>
-          <thead><tr><th>页面</th><th>伪静态</th><th>原始入口</th></tr></thead>
+          <thead><tr><th>参数</th><th>用途</th></tr></thead>
           <tbody>
-            <tr><td>登录 / 注册</td><td><code>/user/login/</code>、<code>/user/register/</code></td><td><code>/plugins/multiuser/public/index.php?action=login</code></td></tr>
-            <tr><td>个人中心</td><td><code>/ucenter/</code>、<code>/ucenter/{模块}/</code></td><td><code>.../public/index.php?action=ucenter</code></td></tr>
-            <tr><td>用户主页</td><td><code>/user/{用户ID}/</code></td><td><code>.../public/index.php?action=user&amp;id=</code></td></tr>
-            <tr><td>支付回调</td><td>—</td><td><code>/plugins/multiuser/public/pay.php?c=notify&amp;ch=渠道</code></td></tr>
+            <tr><td><code>?c=notify&amp;ch=渠道</code></td><td>渠道异步通知（服务器对服务器，靠验签，无登录态）</td></tr>
+            <tr><td><code>?c=return&amp;ch=渠道</code></td><td>同步回跳（用户浏览器）</td></tr>
+            <tr><td><code>?c=start&amp;no=订单号&amp;t=令牌</code></td><td>发起支付，跳收银台</td></tr>
+            <tr><td><code>?c=query&amp;no=订单号&amp;t=令牌</code></td><td>订单状态 JSON（业务插件前端轮询支付结果）</td></tr>
           </tbody>
         </table>
-        <p>URL 统一由 <code>mu_url()</code> 生成，后台「多用户管理 → 概览」的「前台页面链接一览」可直接点开验证当前模式下的真实链接。</p>
+        <p>安全：通知不依赖 Session/CSRF，安全性来自渠道验签；通知金额与订单不符 → 拒绝入账并关单记日志；
+          <code>start</code> / <code>query</code> 靠订单 <code>token</code>（或「当前登录用户 = 下单人」）鉴权；回跳地址只放行站内地址。</p>
 
-        <h3>自带模块（后台可单独开关）</h3>
-        <table>
-          <thead><tr><th>模块</th><th>功能</th><th>主要数据表</th></tr></thead>
-          <tbody>
-            <tr><td><code>vip</code></td><td><strong>会员等级体系</strong>：等级表（普通用户 / 黄金 / 钻石 / 至尊，站长可增删改价）、虚拟币购买或人民币直购升级、权限矩阵（提交站点 / 发表文章 / 认领站点 的最低身份）、认领计费（每次消耗多少虚拟币，0=免费）、后台用户列表可直接授予等级</td><td><code>multiuser_vip_tier</code>、multiuser_users.vip_tier_id、multiuser_pay_order.tier_id</td></tr>
-            <tr><td><code>level</code></td><td><strong>积分等级称号</strong>：按积分自动算 Lv1-Lv9，每档一个称号（新手上路 / 初来乍到 / … / 殿堂宗师）+ 彩色徽章，<strong>纯展示不参与权限</strong>；徽章出现在用户中心顶栏下拉、概览个人信息卡、用户主页、站点头部组件、后台用户列表，「我的积分」页有等级进度。站长可改称号名 / 积分门槛 / 徽章色 / 图标，可单档隐藏</td><td><code>multiuser_level_title</code>（不写 multiuser_users.level）</td></tr>
-            <tr><td><code>points</code></td><td><strong>会员积分</strong>：积分余额/流水、注册与每日登录送分（<strong>等级不再由积分计算</strong>）</td><td>users.points、<code>multiuser_points_log</code></td></tr>
-            <tr><td><code>wallet</code></td><td>虚拟币余额/流水、充值（接好支付渠道即真实充值）</td><td>users.coin、<code>multiuser_coin_log</code></td></tr>
-            <tr><td><code>multiuser_checkin</code></td><td>每日签到、连续天数、奖励联动积分（<strong>签到是一行紧凑区块，显示在「概览」页</strong>，由模块挂 <code>mu_center_overview</code> 插槽插入，不占菜单 / 独立页面、不含月历）</td><td><code>multiuser_checkin</code></td></tr>
-            <tr><td><code>social</code></td><td>关注/粉丝、好友申请与处理</td><td><code>multiuser_follow</code>、<code>multiuser_friend</code></td></tr>
-            <tr><td><code>multiuser_favorite</code></td><td>收藏站点（<strong>不自动注入</strong>，主题在需要的位置调用 <code>mu_favorite_button()</code>）、收藏列表</td><td><code>multiuser_favorite</code></td></tr>
-            <tr><td><code>site_manage</code></td><td>编辑自己名下站点、已有站点认领 / 站长认证（<strong>按域名认领</strong>，file/meta/dns/人工 四种验证；只能认领已收录且无主的站点）</td><td><code>multiuser_site_claim</code>、sites.mu_user_id</td></tr>
-            <tr><td><code>verify</code></td><td>邮箱验证、手机绑定（可走短信真实下发）、实名认证（人工或自动核验）</td><td><code>multiuser_verify_code</code>、multiuser_users 认证列</td></tr>
-            <tr><td><code>profile_ext</code></td><td>头像 / 性别 / 简介（嵌入账号设置页）</td><td>multiuser_users.avatar/gender/bio</td></tr>
-            <tr><td><code>sms</code> / <code>realname</code> / <code>pay</code></td><td>三大服务：短信验证码、实名自动核验、支付充值（各带后台配置卡）</td><td><code>multiuser_pay_order</code></td></tr>
-          </tbody>
-        </table>
+        <h3>数据表</h3>
+        <p><code>{prefix}payment_order</code> —— 全站共用一张支付订单表，用 <code>biz_type</code>（业务方标识，建议用插件名）+ <code>biz_id</code>（业务方单据号）
+          区分是谁的单；<code>meta</code> 存业务方附加数据（JSON，回调原样带回）；<code>token</code> 是游客场景的查询凭证。</p>
 
-        <h3>内置服务配置</h3>
+        <h3>业务插件怎么接入</h3>
         <ul>
-          <li><strong>短信验证码</strong>：腾讯云 / 阿里云（纯 PHP 签名，无需 SDK），后台填 key + 签名 + 模板即用；发送失败错误直接透出，不回显验证码明文。</li>
-          <li><strong>实名认证</strong>：默认人工审核；可选阿里云市场「身份证二要素」（填 AppCode），一致即通过、不一致即驳回、接口异常自动转人工兜底。</li>
-          <li><strong>支付充值</strong>：支付宝官方（RSA2，PC/手机自动选产品）、易支付（彩虹协议，可走支付宝与微信通道）。回调统一走 <code>public/pay.php</code>，验签 + 金额核对 + 幂等入账三重保障，金额不符自动关单并记日志。</li>
-          <li><strong>邮箱验证码</strong>：通道 <code>auto</code> 时自动调用 notify 插件的 SMTP 真实发信，失败回退页面显示；<code>dev</code> 模式始终页面回显（仅自测用）。</li>
-          <li><strong>会员等级</strong>：后台「会员等级」增删等级并填虚拟币价 / 人民币价（都填则两种购买按钮都出现，都为 0 则只能后台授予），「会员权限」分别为提交站点 / 发表文章 / 认领站点 设最低身份并设认领扣币数；用户管理列表行内可手动授予等级。</li>
-          <li><strong>积分等级</strong>：后台「积分等级」Tab 改 Lv1-Lv9 的称号名 / 积分门槛 / 徽章色 / 图标，可单档隐藏；等级由积分实时算出（取满足门槛的最高档），<b>只用于显示徽章</b>，不参与权限判定，改门槛立即生效、无需刷数据。</li>
-          <li><strong>功能模块开关</strong>：基础设置里的开关列表由<strong>模块注册表驱动</strong>（每个模块用 <code>$adminSwitch</code> 声明自己的开关名），新增模块自动出现；被关掉的模块仍留在列表里，随时能开回来。</li>
+          <li><strong>下单</strong>：<code>Payment::createOrder(['biz_type','biz_id','user_id','title','amount','channel','return_url','meta'])</code>，
+            返回订单行（含 <code>order_no</code> / <code>token</code>）；再用 <code>Payment::payUrl($order)</code> 跳收银台，
+            或自己渲染 <code>Payment::buildPay($order)</code>（<code>type=redirect</code> 用 <code>url</code>，<code>html</code> 直接输出自动提交表单）。</li>
+          <li><strong>发货</strong>：监听 <code>payment_paid</code>，先判 <code>biz_type</code> 是不是自己的单，再做入账 / 发货；该钩子<strong>幂等</strong>，只触发一次。</li>
+          <li><strong>查单</strong>：<code>Payment::orderByNo($no)</code>、<code>Payment::orderByBiz($bizType, $bizId)</code>、<code>Payment::userOrders($uid, $limit, $bizType)</code>；前端轮询用 <code>Payment::queryUrl($order)</code>。</li>
+          <li><strong>其它</strong>：<code>Payment::enabled()</code>（渠道是否可收款）、<code>Payment::channels()</code>、<code>Payment::closeOrder($no, $reason)</code>。</li>
         </ul>
 
-        <h3>扩展点（其他插件对接用）</h3>
+        <h3>扩展点与日志</h3>
         <ul>
-          <li><strong>生命周期</strong>：filter <code>mu_before_register / mu_before_login / mu_user_can</code>；hook <code>mu_after_register / mu_after_login / mu_login_failed / mu_after_logout / mu_profile_updated / mu_password_changed / mu_status_changed / mu_user_deleted</code>，模块另增 <code>mu_points_changed / mu_coin_changed / mu_checked_in / mu_realname_submitted / mu_vip_changed</code>。</li>
-          <li><strong>前台插槽</strong>：<code>mu_center_tabs</code>（加 Tab，文章插件就在这里挂「发表文章 / 文章管理」；顶栏右下头像下拉与个人中心 Tab 条共用同一份数据源 <code>mu_nav_items()</code>）、<code>mu_center_overview / mu_center_after_sites / mu_profile_sections</code>、<code>mu_render_page_{action}</code>、<code>mu_handle_post_{action}</code>、<code>mu_account_menu</code>。</li>
-          <li><strong>跨插件闸门</strong>：<code>site_submit_allow</code>（核心前台提交站点 API 的前置过滤器，vip 模块用它做“某等级以上才能提交站点”）。</li>
-          <li><strong>后台插槽</strong>：<code>mu_admin_sections</code>（管理卡）、<code>mu_admin_user_table_head/row</code>、<code>mu_admin_user_row_actions</code>、<code>mu_admin_action_{action}</code>。</li>
-          <li><strong>门面 API</strong>：<code>MultiUser::id/current/isLoggedIn/get/findByUsername</code>、<code>meta/setMeta/allMeta</code>、<code>can/canBool</code>、<code>url</code>、<code>emit/apply</code>；模块互调用 <code>MuModules::get('points')->change(...)</code>。</li>
+          <li>hook <code>payment_paid</code>（支付成功，幂等）、<code>payment_order_created</code>（建单完成）。</li>
+          <li>filter <code>payment_providers</code>（追加第三方支付渠道）、<code>payment_admin_fields</code>（设置页追加配置框，字段名 <code>pay_extra_{配置key}</code> 前缀）。</li>
+          <li>业务日志写入 <code>payment</code> 频道（<code>data/logs/YYYYMMDD/payment.log</code>），异常走 <code>plugin_error</code>；后台「基础设置 → 日志设置」可单独开关。</li>
+          <li><strong>停用</strong>：数据保留，其它插件的收银台会提示未开通支付。<strong>卸载</strong>：自动删 <code>payment_order</code> 表并清 <code>plugin_payment_*</code> 配置。</li>
         </ul>
-
-        <h3>日志与停用</h3>
-        <ul>
-          <li>业务日志写入 <code>multiuser</code> 频道（<code>data/logs/YYYYMMDD/multiuser.log</code>），异常走 <code>plugin_error</code>；后台「基础设置 → 日志设置」可单独开关（插件启用时才显示该频道）。</li>
-          <li><strong>停用</strong>：数据保留，前台与扩展功能整体 404；单独关模块只隐藏菜单/页面。<strong>卸载</strong>：自动删 multiuser_users 等 13 张表、移除 <code>sites.mu_user_id</code>、清配置。</li>
-        </ul>
-        <p>📄 完整说明见 <code>plugins/multiuser/README.md</code>，扩展开发规范见 <code>plugins/multiuser/docs/EXTEND.md</code>，可运行范例见 <code>plugins/multiuser/examples/mu_demo_vip/</code>。</p>
+        <p>📄 对接文档与完整示例见 <code>plugins/payment/README.md</code>。</p>
+        <p>🗂 历史：2026-10-01 前支付能力内置于 multiuser 插件（表 <code>multiuser_pay_order</code>、只服务虚拟币充值与会员升级）。
+          multiuser 已下线，支付能力独立为本插件；旧数据不自动迁移，需要留档请先备份旧表。</p>
       </section>
 
     </section>
@@ -2181,7 +2162,7 @@ $file = Logger::getLogFile('wormhole_join');
           <tbody>
             <tr><td>虫洞联盟（wormhole 插件）</td><td><code>wormhole_join</code>、<code>wormhole_check</code>、<code>wormhole_model</code>、<code>wormhole_display</code>、<code>admin_wormhole</code>、<code>admin_blacklist</code></td></tr>
             <tr><td>友链自动收录（auto-link 插件）</td><td><code>autolink</code></td></tr>
-            <tr><td>多用户（multiuser 插件）</td><td><code>multiuser</code></td></tr>
+            <tr><td>支付中心（payment 插件）</td><td><code>payment</code></td></tr>
             <tr><td>应用中心（核心自带）</td><td><code>appcenter</code></td></tr>
             <tr><td>安全风控</td><td><code>security_ratelimit</code>、<code>security_csrf</code>、<code>security_referer</code></td></tr>
             <tr><td>跳转与 API</td><td><code>go_jump</code>、<code>api_5118</code>、<code>api_tdk</code>、<code>open_api</code></td></tr>

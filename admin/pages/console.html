@@ -1,0 +1,91 @@
+<!-- admin-native · 仪表盘 -->
+<div class="n-page-hd">
+    <h2>仪表盘</h2>
+    <span class="n-tip" id="dashTip">数据概览</span>
+</div>
+<div class="n-stat-grid" id="dashStats"></div>
+<div class="n-card n-dash-shortcuts">
+    <div class="n-card-hd">快捷操作</div>
+    <div class="n-card-bd">
+        <a class="n-btn n-btn-primary" href="#/sites?new=1">新增站点</a>
+        <a class="n-btn" href="#/review">待审核站点</a>
+        <a class="n-btn" href="#/categories?new=1">新增分类</a>
+        <a class="n-btn" href="#/settings">系统设置</a>
+    </div>
+</div>
+<div class="n-dash-cols">
+    <div class="n-card">
+        <div class="n-card-hd">近 7 天新增趋势</div>
+        <div class="n-card-bd" id="dashTrend"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">点击排行 Top8</div>
+        <div class="n-card-bd" id="dashTop"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">最近更新站点</div>
+        <div class="n-card-bd" id="dashRecent"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">系统信息</div>
+        <div class="n-card-bd" id="dashSystem"></div>
+    </div>
+    <div class="n-card">
+        <div class="n-card-hd">登录日志</div>
+        <div class="n-card-bd" style="font-size:13px;color:var(--n-text-2);line-height:1.7">
+            登录记录已迁移到本地文件日志，请自行查看 <code>data/logs/YYYYMMDD/admin_auth.log</code>。
+            <div style="margin-top:6px"><a href="https://site.ikunwl.com/data/docs/#ch6" target="_blank" rel="noopener">查看日志配置与说明文档</a></div>
+        </div>
+    </div>
+</div>
+
+<style>
+.n-dash-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 14px; }
+.n-dash-shortcuts { margin-top: 14px; }
+.n-dash-shortcuts .n-card-bd { display: flex; flex-wrap: wrap; gap: 8px; }
+.n-dash-recent .r { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--n-border); font-size: 13px; text-decoration: none; color: inherit; }
+.n-dash-recent a.r:hover .nm { color: var(--n-primary); }
+.n-dash-recent .r:last-child { border-bottom: none; }
+.n-dash-recent .nm { color: var(--n-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-dash-recent .tm { color: var(--n-text-3); font-size: 12px; white-space: nowrap; }
+</style>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    NAV.get(NAV.apiBase + '/stats.php').then(function (r) {
+        if (!r || !r.success) { document.getElementById('dashStats').innerHTML = '<div class="n-card"><div class="n-card-bd n-empty">加载失败</div></div>'; return; }
+        var d = r.data;
+        var F = NAV.chart.fmtNum;
+        function stat(v, t, cls) {
+            return '<div class="n-card n-stat"><span class="v" style="' + (cls || '') + '">' + v + '</span><span class="t">' + t + '</span></div>';
+        }
+        document.getElementById('dashTip').textContent = '共 ' + d.totalCategories + ' 个分类';
+        document.getElementById('dashStats').innerHTML =
+            stat(d.total, '站点总数') +
+            stat(d.published, '已发布', 'color:var(--n-primary)') +
+            stat(d.pending, '待审核', 'color:var(--n-warm)') +
+            stat(d.featured, '推荐位') +
+            stat(F(d.totalViews), '总浏览') +
+            stat(F(d.totalClicks), '总点击');
+        document.getElementById('dashTrend').innerHTML = NAV.chart.trend(d.trend || []);
+        var top = (d.topClick || []).map(function (s) { return { name: s.name, value: s.clicks }; });
+        document.getElementById('dashTop').innerHTML = NAV.chart.rank(top, ' 次');
+        var rec = (d.recentSites || []);
+        document.getElementById('dashRecent').innerHTML = '<div class="n-dash-recent">' + (rec.length ? rec.map(function (s) {
+            return '<a class="r" href="#/sites?edit=' + s.id + '"><span class="nm">' + NAV.esc(s.name) + '</span><span>' + NAV.statusBadge(s.status) + '</span><span class="tm">' + NAV.esc((s.created_at || '').slice(0, 10)) + '</span></a>';
+        }).join('') : '<div class="n-empty">暂无数据</div>') + '</div>';
+        var sys = d.system || {};
+        document.getElementById('dashSystem').innerHTML = '<div class="n-dash-recent">' + [
+            ['PHP 版本', sys.php_version], ['PDO 驱动', (sys.pdo_drivers || []).join(', ')],
+            ['程序版本', '懒人导航 v' + (sys.app_version || '')], ['安装时间', sys.installed_at]
+        ].map(function (item) { return '<div class="r"><span>' + NAV.esc(item[0]) + '</span><span class="tm">' + NAV.esc(item[1] || '-') + '</span></div>'; }).join('') + '</div>';
+        var q = window.NAV_ROUTE_QUERY || '';
+        window.NAV_ROUTE_QUERY = '';
+        var editLink = q.match(/(?:^|&)edit=(\d+)/);
+        if (editLink) location.hash = '#/sites?edit=' + editLink[1];
+    });
+})();
+</script>

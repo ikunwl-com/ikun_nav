@@ -27,16 +27,18 @@ if (!defined('APP_VERSION') || !class_exists('Database')) {
 function ad_render(string $position): void
 {
     $code = Plugin::config('ad', $position, '');
-    if (empty($code)) {
+    if (empty($code)) return;
+    $html = Security::cleanHtml($code, 10000);
+    if (!$html) return;
+    $class = 'plugin-ad plugin-ad-' . htmlspecialchars($position, ENT_QUOTES, 'UTF-8');
+    $selector = trim((string)Plugin::config('ad', $position . '_selector', ''));
+    if ($selector === '') {
+        echo '<div class="' . $class . '">' . "\n" . $html . "\n</div>\n";
         return;
     }
-    // 允许管理员配置 HTML，但经过 cleanHtml 过滤
-    $html = Security::cleanHtml($code, 10000);
-    if ($html) {
-        echo '<div class="plugin-ad plugin-ad-' . htmlspecialchars($position) . '">' . "\n";
-        echo $html;
-        echo "\n</div>\n";
-    }
+    $source = 'plugin-ad-source-' . preg_replace('/[^a-z0-9_-]/i', '-', $position);
+    echo '<div class="' . $class . ' ' . $source . '" hidden>' . $html . '</div>';
+    echo '<script>(function(){var s=' . json_encode($selector, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';try{var t=document.querySelector(s),e=document.querySelector(".' . $source . '");if(t&&e){t.appendChild(e);e.hidden=false;}}catch(x){}})();</script>';
 }
 
 // ========== 前台广告位钩子 ==========
@@ -66,5 +68,5 @@ Plugin::registerHook('after_content', function () {
 
 // ========== 后台「基础设置」页快捷入口（设置页见 admin.php） ==========
 Plugin::registerHook('admin_settings_links', function () {
-    echo '<a class="settings-tab" href="/admin/plugin.php?p=ad"><i class="ti ti-ad-2"></i> 广告设置</a>';
+    echo '<a class="settings-tab" href="' . Security::eAttr(adminUrl('plugin.php?p=ad')) . '"><i class="ti ti-ad-2"></i> 广告设置</a>';
 });

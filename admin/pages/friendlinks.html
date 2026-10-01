@@ -1,0 +1,158 @@
+<!-- admin-native · 友情链接 -->
+<div class="n-page-hd">
+    <h2>友情链接</h2>
+    <span class="n-tip">友链数据存于 friendlinks 表，前台展示由模块系统的 friendlink 类型模块负责</span>
+</div>
+<div id="flList"></div>
+
+<script>
+(function () {
+    'use strict';
+    if (!window.NAV) return;
+
+    var rows = [];
+    var displayModules = [];
+
+    function editModal(link) {
+        link = link || {};
+        var isEdit = !!link.id;
+        NAV.modal({
+            title: isEdit ? '编辑友链' : '新增友链',
+            width: 560,
+            content: '' +
+            '<div class="n-field"><label class="n-label">友链名称<span class="n-req">*</span></label><input class="n-input" name="name" maxlength="100" value="' + NAV.esc(link.name || '') + '" placeholder="如：某某导航"></div>' +
+            '<div class="n-field"><label class="n-label">友链链接<span class="n-req">*</span></label><input class="n-input" name="url" maxlength="500" value="' + NAV.esc(link.url || '') + '" placeholder="如：https://example.com"><div class="n-field-hint">不写协议时自动补 https://</div></div>' +
+            '<div class="n-field"><label class="n-label">图标 <small style="color:var(--n-text-3);font-weight:400">（可选）</small></label><input class="n-input" name="icon" maxlength="500" value="' + NAV.esc(link.icon || '') + '" placeholder="图片URL 或 Tabler 图标名（如 ti-home）"></div>' +
+            '<div class="n-form-grid">' +
+                '<div class="n-field"><label class="n-label">排序值（越小越前）</label><input class="n-input" type="number" name="sort_order" value="' + (link.sort_order != null ? link.sort_order : 0) + '"></div>' +
+                '<div class="n-field"><label class="n-label">自定义 CSS 类名</label><input class="n-input" name="css_class" maxlength="200" value="' + NAV.esc(link.css_class || '') + '"></div>' +
+            '</div>' +
+            '<div class="n-field"><label class="n-label" style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="status" value="1"' + ((!isEdit || link.status === 1) ? ' checked' : '') + '> 显示该友链</label></div>',
+            buttons: [
+                { text: '取消', onClick: function (c) { c(); } },
+                { text: '保存', class: 'n-btn-primary', onClick: function (close, body, btn) {
+                    var f = NAV.formData(body);
+                    if (!f.name.trim()) { NAV.toast('友链名称与链接都不能为空', 'warn'); return; }
+                    if (!f.url.trim()) { NAV.toast('友链名称与链接都不能为空', 'warn'); return; }
+                    btn.disabled = true;
+                    if (isEdit) f.id = link.id;
+                    NAV.post(NAV.apiBase + '/friendlinks.php', Object.assign({ action: 'save' }, f)).then(function (r) {
+                        btn.disabled = false;
+                        if (r && r.success) { NAV.toast(r.message || '已保存'); close(); load(); }
+                        else NAV.toast((r && r.message) || '保存失败', 'error');
+                    }).catch(function () { btn.disabled = false; });
+                } }
+            ]
+        });
+    }
+
+    function load() {
+        var mount = document.getElementById('flList');
+        NAV.get(NAV.apiBase + '/friendlinks.php', { action: 'list' }).then(function (r) {
+            if (!r || !r.success) { mount.innerHTML = '<div class="n-card"><div class="n-card-bd" style="color:var(--n-danger)">加载失败</div></div>'; return; }
+            rows = r.data || [];
+            displayModules = r.displayModules || [];
+            render(rows, displayModules, mount);
+        });
+    }
+
+    function render(list, modules, mount) {
+        mount.innerHTML = '';
+        var card = NAV.el('div', 'n-card');
+        var bar = NAV.el('div', 'n-toolbar');
+        bar.innerHTML = '<button class="n-btn n-btn-primary" data-b="add">' + NAV.icon('plus', 14) + ' 新增友链</button>';
+        card.appendChild(bar);
+
+        // hint area
+        var hint = NAV.el('div');
+        hint.style.cssText = 'padding:0 20px 12px';
+        if (!modules.length) {
+            hint.innerHTML = '<div class="n-alert n-alert-amber" style="background:#fff8e6;border:1px solid #ffe0a3;padding:12px 14px;border-radius:6px">' +
+                '<strong>' + NAV.icon('alert-triangle', 15) + ' 还没有展示友链的模块</strong>' +
+                '<div style="margin-top:6px;font-size:13px;line-height:1.8">' +
+                '友链只是在后台存着，前台要显示需要建一个「友情链接」模块：到 <a href="#/modules">模块管理 → 新增模块</a>，类型选「友情链接」，' +
+                '然后把生成的调用代码 <code>&lt;?php module(\'标识\'); ?&gt;</code> 放到主题模板里。' +
+                '</div></div>';
+        } else {
+            var codes = '';
+            modules.forEach(function (m) {
+                codes += '<code style="margin-right:8px">' + NAV.esc("<?php module('" + m.ident + "'); ?>") + '</code>';
+            });
+            hint.innerHTML = '<div class="n-field-hint" style="margin-bottom:0">前台展示该列表的模块：' + codes + '</div>';
+        }
+        card.appendChild(hint);
+
+        var scroll = NAV.el('div', 'n-table-scroll');
+        var tb = NAV.el('table', 'n-table');
+        tb.innerHTML = '<thead><tr>' +
+            '<th style="width:64px">排序</th>' +
+            '<th>名称</th>' +
+            '<th>链接</th>' +
+            '<th style="width:72px">图标</th>' +
+            '<th style="width:80px">状态</th>' +
+            '<th style="width:150px">操作</th>' +
+            '</tr></thead>';
+        var tbody = NAV.el('tbody');
+        if (!list.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="n-table-empty" style="padding:36px 0">还没有友链，点击「新增友链」添加第一条</td></tr>';
+        }
+        list.forEach(function (l) {
+            var tr = NAV.el('tr');
+            var urlDisplay = l.url.length > 60 ? l.url.substring(0, 60) + '…' : l.url;
+            var hasIcon = (l.icon || '').trim() !== '';
+            tr.innerHTML =
+                '<td>' + l.sort_order + '</td>' +
+                '<td><span class="n-name">' + NAV.esc(l.name) + '</span></td>' +
+                '<td><a href="' + NAV.esc(l.url) + '" target="_blank" rel="noopener" style="text-decoration:none;color:var(--n-primary);max-width:300px;display:inline-block;white-space:nowrap;overflow:hidden;text-overflow:vertical-ellipsis;vertical-align:middle" title="' + NAV.esc(l.url) + '">' + NAV.esc(urlDisplay) + '</a></td>' +
+                '<td>' + (hasIcon ? '<span style="color:var(--n-success)">' + NAV.icon('check', 15) + '</span>' : '<span style="color:var(--n-text-3)">—</span>') + '</td>' +
+                '<td>' + (l.status === 1 ? '<span class="n-badge n-badge-green">显示</span>' : '<span class="n-badge n-badge-gray">隐藏</span>') + '</td>' +
+                '<td class="n-cell-nowrap">' +
+                    '<button class="n-op" data-act="edit" data-id="' + l.id + '">编辑</button>' +
+                    '<button class="n-op" data-act="toggle" data-id="' + l.id + '" data-status="' + (l.status === 1 ? 0 : 1) + '">' + (l.status === 1 ? '隐藏' : '显示') + '</button>' +
+                    '<button class="n-op n-op-danger" data-act="del" data-id="' + l.id + '">删除</button>' +
+                '</td>';
+            tbody.appendChild(tr);
+        });
+        tb.appendChild(tbody);
+        scroll.appendChild(tb);
+        card.appendChild(scroll);
+
+        // footer hint
+        var footer = NAV.el('div', 'n-field-hint');
+        footer.style.cssText = 'padding:12px 20px';
+        footer.innerHTML = '友情链接是核心自带功能（数据表 <code>friendlinks</code>），不再依赖插件；前台展示由模块系统负责。';
+        card.appendChild(footer);
+
+        mount.appendChild(card);
+
+        card.querySelector('[data-b=add]').onclick = function () { editModal(null); };
+        tbody.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-act]');
+            if (!b) return;
+            var id = parseInt(b.getAttribute('data-id'), 10);
+            var act = b.getAttribute('data-act');
+            var link = list.find(function (x) { return x.id === id; });
+
+            if (act === 'edit') { editModal(link); return; }
+            if (act === 'toggle') {
+                var newStatus = parseInt(b.getAttribute('data-status'), 10);
+                NAV.post(NAV.apiBase + '/friendlinks.php', { action: 'toggle', id: id, status: newStatus }).then(function (r) {
+                    if (r && r.success) { NAV.toast(r.message || '已更新'); load(); }
+                    else NAV.toast((r && r.message) || '操作失败', 'error');
+                });
+                return;
+            }
+            if (act === 'del') {
+                NAV.confirm({ title: '删除友链', message: '确定删除友链「' + (link ? link.name : '') + '」？', okText: '删除', danger: true }, function () {
+                    NAV.post(NAV.apiBase + '/friendlinks.php', { action: 'delete', id: id }).then(function (r) {
+                        if (r && r.success) { NAV.toast(r.message || '已删除'); load(); }
+                        else NAV.toast((r && r.message) || '删除失败', 'error');
+                    });
+                });
+            }
+        });
+    }
+
+    load();
+})();
+</script>

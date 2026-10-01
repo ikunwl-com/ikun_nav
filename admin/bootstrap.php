@@ -1,10 +1,16 @@
 <?php
 /**
- * 后台公共引导文件 - 所有后台页面必须引入
+ * admin-native 后台引导（手写皮肤，无第三方前端框架）
+ *
+ * 复用懒人导航 core 的模型层与安全层，后台为「自研极简前端 + PHP 返回 JSON」。
+ * 与 admin/、admin-pear/ 并存，互不影响。
+ *
+ * 说明：为最大化复用 admin-pear 已验证的 JSON 接口（api/*.php 原样拷贝），
+ * 引导函数沿用 pearJson / pearRequireLoginApi 等名称，仅基路径指向本目录。
  */
 require_once __DIR__ . '/../core/bootstrap.php';
 
-// 未安装跳转
+// 未安装跳转安装向导
 if (!isInstalled()) {
     redirect('/install/');
 }
@@ -12,348 +18,241 @@ if (!isInstalled()) {
 // 开启会话
 Security::initSession();
 
-// 检查登录状态
-if (!isset($_SESSION['admin_id'])) {
-    // 记住当前页面，登录后跳回
-    $current = $_SERVER['REQUEST_URI'] ?? '/admin/';
-    if (strpos($current, 'login.php') === false && strpos($current, 'logout.php') === false) {
-        $_SESSION['redirect_after_login'] = $current;
+/** 后台基路径：按当前脚本目录识别，兼容 /admin/、/admin-native/ 等部署目录。 */
+if (!defined('PEAR_BASE')) {
+    $scriptPath = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? ''));
+    $basePath = rtrim(str_replace('\\', '/', dirname($scriptPath)), '/');
+    if (substr($basePath, -4) === '/api') $basePath = dirname($basePath);
+    define('PEAR_BASE', ($basePath !== '' && $basePath !== '.') ? $basePath : '/admin');
+}
+
+/**
+ * API 登录校验：未登录 / 过期时返回 401 JSON（供 ajax 调用）
+ */
+function pearRequireLoginApi(): void
+{
+    if (!isset($_SESSION['admin_id'])) {
+        pearJson(['code' => 401, 'success' => false, 'message' => '未登录或登录已过期'], 401);
     }
-    redirect('/admin/login.php');
-}
-
-// 会话过期检查（使用后台设置的 session_timeout）
-$sessionTimeout = (int)setting('session_timeout', 3600);
-if (Security::isSessionExpired($sessionTimeout)) {
-    session_destroy();
-    redirect('/admin/login.php?msg=timeout');
-}
-
-// 安全：CSRF Token 在会话期内保持稳定（仅首次/登录后生成一次，不随请求轮换）
-// 轮换会导致多标签页与长驻 AJAX 页面（应用中心等）拿到过期令牌，见 Security::verifyCSRFToken
-if (empty($_SESSION['csrf_token'])) {
-    Security::generateCSRFToken();
-}
-
-// 当前管理员信息
-$adminId = (int)$_SESSION['admin_id'];
-$adminUsername = $_SESSION['admin_username'] ?? '';
-
-// 页面标识（用于侧边栏高亮）
-global $currentPage;
-$currentPage = $currentPage ?? '';
-
-// 版本检测改为异步 AJAX（页面加载后由 JS 请求 /admin/update_api.php）
-// 这里只从 Session 读取上一次检测结果，避免阻塞页面加载
-$hasNewVersion = !empty($_SESSION['has_new_version']);
-
-/**
- * 后台HTML头部
- */
-function adminHeader($title = '', $extraCss = '') {
-    global $adminUsername, $hasNewVersion;
-    $siteName = setting('site_name') ?: '懒人导航';
-    $csrfToken = $_SESSION['csrf_token'] ?? '';
-    // $extraCss：各后台页面文件硬编码传入的可信 <head> 附加 HTML（如 <link>/<style>），原样输出。
-    // 注意不可用于包裹用户输入——只允许页面作者代码传入（与整页 PHP 同级信任）
-    $extraCss = (string)$extraCss;
-?>
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
-<meta name="robots" content="noindex,nofollow">
-<title><?= Security::e($title) ?> - <?= Security::e($siteName) ?> 管理后台</title>
-<link rel="stylesheet" href="/assets/css/tabler-icons.css">
-<link rel="stylesheet" href="/assets/css/admin.css?v=<?= @filemtime(__DIR__ . '/../assets/css/admin.css') ?>">
-<?= $extraCss ?>
-</head>
-<body>
-<div class="admin-layout">
-  <!-- 侧边栏 -->
-  <aside class="sidebar" id="sidebar">
-    <div class="sidebar-logo">
-      <i class="ti ti-compass"></i>
-      <span><?= Security::e($siteName) ?></span>
-    </div>
-    <nav class="sidebar-nav">
-      <a href="/admin/" class="nav-item <?= $GLOBALS['currentPage'] === 'dashboard' ? 'active' : '' ?>"><i class="ti ti-dashboard"></i><span>仪表盘</span></a>
-      <a href="/admin/sites.php" class="nav-item <?= $GLOBALS['currentPage'] === 'sites' ? 'active' : '' ?>"><i class="ti ti-world"></i><span>站点管理</span></a>
-      <a href="/admin/categories.php" class="nav-item <?= $GLOBALS['currentPage'] === 'categories' ? 'active' : '' ?>"><i class="ti ti-category"></i><span>分类管理</span></a>
-      <a href="/admin/featured.php" class="nav-item <?= $GLOBALS['currentPage'] === 'featured' ? 'active' : '' ?>"><i class="ti ti-star"></i><span>推荐管理</span></a>
-      <a href="/admin/review.php" class="nav-item <?= $GLOBALS['currentPage'] === 'review' ? 'active' : '' ?>"><i class="ti ti-clipboard-check"></i><span>提交审核</span></a>
-      <a href="/admin/feedback.php" class="nav-item <?= $GLOBALS['currentPage'] === 'feedback' ? 'active' : '' ?>"><i class="ti ti-messages"></i><span>反馈管理</span></a>
-      <a href="/admin/stats.php" class="nav-item <?= $GLOBALS['currentPage'] === 'stats' ? 'active' : '' ?>"><i class="ti ti-chart-line"></i><span>数据统计</span></a>
-      <a href="/admin/settings.php" class="nav-item <?= $GLOBALS['currentPage'] === 'settings' ? 'active' : '' ?>"><i class="ti ti-settings"></i><span>基础设置</span></a>
-      <a href="/admin/modules.php" class="nav-item <?= $GLOBALS['currentPage'] === 'modules' ? 'active' : '' ?>"><i class="ti ti-layout-grid"></i><span>模块管理</span></a>
-      <a href="/admin/themes.php" class="nav-item <?= $GLOBALS['currentPage'] === 'themes' ? 'active' : '' ?>"><i class="ti ti-palette"></i><span>主题管理</span></a>
-      <a href="/admin/plugins.php" class="nav-item <?= $GLOBALS['currentPage'] === 'plugins' ? 'active' : '' ?>"><i class="ti ti-puzzle"></i><span>插件管理</span></a>
-      <a href="/admin/appcenter.php" class="nav-item <?= $GLOBALS['currentPage'] === 'appcenter' ? 'active' : '' ?>"><i class="ti ti-apps"></i><span>应用中心</span></a>
-      <a href="/admin/api_keys.php" class="nav-item <?= $GLOBALS['currentPage'] === 'api_keys' ? 'active' : '' ?>"><i class="ti ti-key"></i><span>API 密钥</span></a>
-      <?php
-        // 收集所有插件挂到后台侧边栏的菜单项，统一收进可折叠的「插件设置」分组
-        ob_start();
-        Plugin::hook('admin_sidebar');
-        $pluginSidebarHtml = trim(ob_get_clean());
-      ?>
-      <?php if ($pluginSidebarHtml !== ''): ?>
-      <div class="nav-plugin-group" id="nav-plugin-group">
-        <div class="nav-item nav-group-toggle" role="button" tabindex="0" aria-expanded="false" aria-controls="nav-plugin-group-body">
-          <i class="ti ti-package"></i><span>插件设置</span><i class="ti ti-chevron-down nav-caret"></i>
-        </div>
-        <div class="nav-group-body" id="nav-plugin-group-body" style="display:none;">
-          <?= $pluginSidebarHtml ?>
-        </div>
-      </div>
-      <?php endif; ?>
-    </nav>
-    <div class="sidebar-footer">
-      <a href="/admin/update.php" class="nav-item <?= $GLOBALS['currentPage'] === 'update' ? 'active' : '' ?>">
-        <i class="ti ti-refresh"></i>
-        <span>程序更新<?php if ($hasNewVersion): ?><span class="nav-dot"></span><?php endif; ?></span>
-      </a>
-      <a href="/" target="_blank" class="nav-item"><i class="ti ti-external-link"></i><span>访问前台</span></a>
-      <form method="POST" action="/admin/logout.php" class="d-flex cursor-pointer" onsubmit="return confirm('确定退出登录？')">
-        <input type="hidden" name="csrf_token" value="<?= Security::eAttr($csrfToken) ?>">
-        <button type="submit" class="nav-item nav-logout">
-          <i class="ti ti-logout"></i><span>退出登录</span>
-        </button>
-      </form>
-    </div>
-  </aside>
-
-  <div class="sidebar-backdrop"></div>
-
-  <!-- 主内容 -->
-  <main class="main-content">
-    <header class="topbar">
-      <button class="menu-toggle" type="button" aria-label="打开菜单"><i class="ti ti-menu-2"></i></button>
-      <h1 class="page-title"><?= Security::e($title) ?></h1>
-      <div class="topbar-right">
-        <span class="admin-info"><i class="ti ti-user"></i> <?= Security::e($adminUsername) ?></span>
-      </div>
-    </header>
-    <div class="content-body">
-      <input type="hidden" id="csrfToken" value="<?= Security::eAttr($csrfToken) ?>">
-<?php
-}
-
-/**
- * 后台HTML底部
- */
-function adminFooter($extraJs = '') {
-    $csrfToken = $_SESSION['csrf_token'] ?? '';
-?>
-    </div>
-  </main>
-  <nav class="bottom-nav" aria-label="主导航">
-    <a class="bn-item" href="/admin/"><i class="ti ti-dashboard"></i><span>仪表盘</span></a>
-    <a class="bn-item" href="/admin/sites.php"><i class="ti ti-world"></i><span>站点</span></a>
-    <a class="bn-item" href="/admin/plugins.php"><i class="ti ti-puzzle"></i><span>插件</span></a>
-    <a class="bn-item" href="/admin/settings.php"><i class="ti ti-settings"></i><span>设置</span></a>
-    <button class="bn-item bn-more" type="button" aria-label="更多菜单"><i class="ti ti-layout-grid"></i><span>更多</span></button>
-  </nav>
-</div>
-<?= $extraJs ?>
-<script>
-// 异步版本检测（页面加载后执行，不阻塞渲染）
-(function() {
-    var lastCheck = parseInt(sessionStorage.getItem('nav_update_last_check') || '0', 10);
-    var now = Date.now();
-    // 每小时最多检测一次（前端节流，避免频繁请求）
-    if (now - lastCheck < 3600000) return;
-
-    var formData = new FormData();
-    formData.append('action', 'check');
-    formData.append('csrf_token', <?= json_encode($csrfToken) ?>);
-
-    fetch('/admin/update_api.php', {
-        method: 'POST',
-        body: formData,
-        credentials: 'same-origin'
-    }).then(function(r) { return r.json(); })
-      .then(function(data) {
-          sessionStorage.setItem('nav_update_last_check', String(now));
-          if (data && data.has_update) {
-              // 显示侧边栏红点
-              var dot = document.querySelector('.sidebar-footer .nav-dot');
-              if (!dot) {
-                  var updateLink = document.querySelector('.sidebar-footer a[href="/admin/update.php"] span');
-                  if (updateLink) {
-                      var newDot = document.createElement('span');
-                      newDot.className = 'nav-dot';
-                      updateLink.appendChild(newDot);
-                  }
-              }
-          }
-      }).catch(function() { /* 静默失败，不影响用户体验 */ });
-})();
-</script>
-<script>
-// 移动端适配：表格转卡片（自动写入列名）+ 侧边栏遮罩/点击收起
-(function() {
-  // 1. 给有表头的表格每个单元格写入 data-label，配合 CSS 在手机端堆叠成卡片
-  document.querySelectorAll('.data-table, table.table').forEach(function(table) {
-    var thead = table.querySelector('thead');
-    if (!thead) return; // 无表头的键值表（如系统信息、Sitemap 状态）本身很窄，保持原样
-
-    var headers = [];
-    thead.querySelectorAll('th').forEach(function(th) {
-      headers.push((th.textContent || '').trim().replace(/\s+/g, ' '));
-    });
-
-    table.querySelectorAll('tbody tr').forEach(function(tr) {
-      var tds = tr.querySelectorAll('td');
-      // 空状态整行（单个 td 且 colspan 跨多列）标记后原样居中显示
-      if (tds.length === 1 && parseInt(tds[0].getAttribute('colspan') || '1', 10) > 1) {
-        tds[0].setAttribute('data-empty', '1');
-        return;
-      }
-      var idx = 0;
-      var titleFound = false;
-      tds.forEach(function(td) {
-        var span = parseInt(td.getAttribute('colspan') || '1', 10);
-        var header = headers[idx] || '';
-        idx += span;
-
-        // 复选框列：卡片右上角浮动，不显示标签
-        var check = td.querySelector('input[type="checkbox"]');
-        if (check && (td.textContent || '').trim() === '') {
-          td.classList.add('td-check');
-          return;
-        }
-        // 操作列：卡片底部按钮行，不显示标签
-        var isLast = td === tds[tds.length - 1];
-        if (td.classList.contains('actions') || (isLast && td.querySelector('button, form, a.btn'))) {
-          td.classList.add('td-actions');
-          return;
-        }
-        // 标题列：第一个有实质文本（且非纯数字）的单元格，整行展示
-        var text = (td.textContent || '').trim();
-        if (!titleFound && text.length >= 2 && !/^\d+$/.test(text)) {
-          td.classList.add('td-title');
-          titleFound = true;
-        } else {
-          td.classList.add('td-field');
-          // 长内容（如 URL、长描述）占整行
-          if (text.length > 24) td.classList.add('td-wide');
-        }
-        // 内容包一层，便于布局
-        var value = document.createElement('div');
-        value.className = 'td-value';
-        while (td.firstChild) value.appendChild(td.firstChild);
-        td.appendChild(value);
-        td.setAttribute('data-label', header);
-      });
-    });
-  });
-
-  // 2. 抽屉开关：菜单按钮 / 底部「更多」打开；遮罩 / 侧栏链接点击收起；ESC 收起
-  var backdrop = document.querySelector('.sidebar-backdrop');
-  if (!backdrop) {
-    backdrop = document.createElement('div');
-    backdrop.className = 'sidebar-backdrop';
-    document.body.appendChild(backdrop);
-  }
-
-  function openSidebar() {
-    document.body.classList.add('sidebar-collapsed');
-  }
-  function closeSidebar() {
-    document.body.classList.remove('sidebar-collapsed');
-  }
-  backdrop.addEventListener('click', closeSidebar);
-
-  var menuToggle = document.querySelector('.menu-toggle');
-  if (menuToggle) menuToggle.addEventListener('click', openSidebar);
-  var bnMore = document.querySelector('.bn-more');
-  if (bnMore) bnMore.addEventListener('click', openSidebar);
-
-  // 点击侧边栏中的链接后自动收起（退出登录按钮除外）
-  document.querySelectorAll('.sidebar a.nav-item').forEach(function(link) {
-    link.addEventListener('click', closeSidebar);
-  });
-
-  // ESC 键关闭侧边栏
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') closeSidebar();
-  });
-
-  // 3. 底部 Tab 栏高亮当前页
-  var path = location.pathname.replace(/\/index\.php$/, '/');
-  document.querySelectorAll('.bottom-nav .bn-item[href]').forEach(function(a) {
-    var href = a.getAttribute('href');
-    if (href === path || (href !== '/admin/' && path.indexOf(href) === 0)) {
-      a.classList.add('active');
+    $timeout = (int)setting('session_timeout', 3600);
+    if (Security::isSessionExpired($timeout)) {
+        session_destroy();
+        pearJson(['code' => 401, 'success' => false, 'message' => '登录已过期，请重新登录'], 401);
     }
-  });
-})();
-</script>
-<script>
-// 后台侧边栏「插件设置」折叠分组
-(function() {
-  var group = document.getElementById('nav-plugin-group');
-  if (!group) return;
-  var toggle = group.querySelector('.nav-group-toggle');
-  var body   = group.querySelector('.nav-group-body');
-  if (!toggle || !body) return;
-
-  var STORE_KEY = 'nav_plugin_group_open';
-  function isOpen() { return group.classList.contains('open'); }
-  function setOpen(open) {
-    group.classList.toggle('open', open);
-    body.style.display = open ? 'block' : 'none';
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    try { localStorage.setItem(STORE_KEY, open ? '1' : '0'); } catch (e) {}
-  }
-  toggle.addEventListener('click', function() { setOpen(!isOpen()); });
-  toggle.addEventListener('keydown', function(e) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!isOpen()); }
-  });
-
-  // 默认：当前停留在某插件页（子项 active）则自动展开；否则读取上次折叠/展开记忆
-  var hasActive  = body.querySelector('.nav-item.active');
-  var remembered = null;
-  try { remembered = localStorage.getItem(STORE_KEY); } catch (e) {}
-  if (hasActive) {
-    setOpen(true);
-  } else if (remembered === '1' || remembered === '0') {
-    setOpen(remembered === '1');
-  } else {
-    setOpen(false); // 默认收起
-  }
-})();
-</script>
-<script>
-// 后台保存通知：浮动弹窗自动消失（3.5 秒后淡出，点击立即关闭；多条自动向下堆叠）
-(function() {
-  var toasts = document.querySelectorAll('.toast-popup');
-  if (!toasts.length) return;
-  var offset = 0;
-  toasts.forEach(function(t) {
-    t.style.top = (70 + offset) + 'px';
-    offset += 64;
-    var remove = function() {
-      t.classList.add('toast-hide');
-      setTimeout(function() { if (t.parentNode) t.parentNode.removeChild(t); }, 400);
-    };
-    t.addEventListener('click', remove);
-    setTimeout(remove, 3500);
-  });
-})();
-</script>
-</body>
-</html>
-<?php
 }
 
 /**
- * 后台提示消息
+ * 页面级登录校验：未登录时重定向到登录页（供 HTML 外壳调用）
  */
-function adminAlert($msg, $type = 'success') {
-    $icon = $type === 'success' ? 'ti-circle-check' : ($type === 'error' ? 'ti-alert-circle' : 'ti-info-circle');
-    // 改为浮动弹窗（固定定位在吸顶栏下方，居中），由 adminFooter 统一接管自动消失
-    echo '<div class="toast-popup toast-' . $type . '" role="alert">'
-        . '<i class="ti ' . $icon . '"></i><span>' . Security::e($msg) . '</span></div>';
+function pearRequireLoginPage(): void
+{
+    if (!isset($_SESSION['admin_id'])) {
+        $current = $_SERVER['REQUEST_URI'] ?? (PEAR_BASE . '/');
+        if (strpos($current, 'login.php') === false) {
+            $_SESSION['redirect_after_login'] = $current;
+        }
+        redirect(PEAR_BASE . '/login.php');
+    }
+    $timeout = (int)setting('session_timeout', 3600);
+    if (Security::isSessionExpired($timeout)) {
+        session_destroy();
+        redirect(PEAR_BASE . '/login.php?msg=timeout');
+    }
+    if (empty($_SESSION['csrf_token'])) {
+        Security::generateCSRFToken();
+    }
+}
+
+/**
+ * 统一 JSON 输出，自动附加最新 CSRF Token。
+ *
+ * Security::verifyCSRFToken() 校验成功后会轮换 token（滑动窗口只保留上一个），
+ * 因此每个响应都回传当前 token，前端据此滚动更新，避免连续 POST 断链。
+ */
+function pearJson($data, int $status = 200): void
+{
+    if (is_array($data)) {
+        $data['csrf_token'] = Security::generateCSRFToken();
+    }
+    Security::jsonOutput($data, $status);
+}
+
+/**
+ * 校验写操作的 CSRF Token，失败直接返回 403 JSON。
+ */
+function pearVerifyCsrf(): void
+{
+    $token = $_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    if (!Security::verifyCSRFToken($token)) {
+        pearJson(['code' => 403, 'success' => false, 'message' => '表单验证失败，请刷新页面重试'], 403);
+    }
+}
+
+/** 兼容旧后台插件的提示输出，供 embed.php 承载的 admin.php 使用。 */
+if (!function_exists('adminAlert')) {
+    function adminAlert(string $message, string $type = 'success'): void
+    {
+        $allowed = ['success', 'error', 'warning', 'info'];
+        $type = in_array($type, $allowed, true) ? $type : 'info';
+        echo '<div class="n-alert n-alert-' . $type . '">' . Security::e($message) . '</div>';
+    }
+}
+
+/**
+ * 静态片段版本号：pages/*.html 为静态文件会被浏览器启发式缓存，
+ * 用文件 mtime 生成 ?v= 追加到 URL，文件一变 URL 就变，强制刷新缓存。
+ */
+function nativePageUrl(string $file): string
+{
+    $path = __DIR__ . '/pages/' . $file;
+    $v    = @filemtime($path);
+    return PEAR_BASE . '/pages/' . $file . ($v ? '?v=' . $v : '');
+}
+
+/**
+ * 归一化的扁平菜单项，供侧栏渲染（index.php 与 embed.php 共用，保证风格一致）：
+ *   ['group','key','title','icon','href','spa'=>bool,'url'=>?,'js'=>?]
+ * spa=true 表示 SPA 内片段页（hash 路由，href="#/key"，url 指向 pages/*.html）；
+ * spa=false 表示整页跳转的配置页（href 指向 embed.php）。
+ */
+function extractMenuItems(): array
+{
+    $base = PEAR_BASE;
+    $out  = [];
+
+    // SPA 页面：key => [title, icon, file, js?]
+    $spaPages = [
+        ['导航管理', 'console',     '仪表盘',   'dashboard', 'console.html'],
+        ['导航管理', 'sites',       '站点管理', 'globe',     'sites.html'],
+        ['导航管理', 'categories',  '分类管理', 'folder',    'categories.html'],
+        ['导航管理', 'modules',     '模块管理', 'blocks',    'modules.html'],
+        ['导航管理', 'feedback',    '用户反馈', 'mail',      'feedback.html'],
+        ['导航管理', 'friendlinks', '友情链接', 'link',      'friendlinks.html'],
+        ['导航管理', 'review',      '提交审核', 'form',      'review.html'],
+        ['导航管理', 'featured',    '推荐管理', 'star',      'featured.html'],
+        ['导航管理', 'analytics',   '数据统计', 'chart',     'analytics.html'],
+        ['系统管理', 'settings',    '基础设置', 'settings',  'settings.html'],
+        ['系统管理', 'logs',        '操作日志', 'list',      'logs.html'],
+        ['系统管理', 'themes',      '主题管理', 'theme',     'themes.html'],
+        ['系统管理', 'plugins',     '插件管理', 'plugin',    'plugins.html'],
+        ['系统管理', 'appcenter',   '应用中心', 'rocket',    'appcenter.html'],
+        ['系统管理', 'apikeys',     'API 密钥', 'key',       'api_keys.html'],
+        ['系统管理', 'update',      '程序更新', 'refresh',   'update.html'],
+    ];
+    foreach ($spaPages as $p) {
+        [$group, $key, $title, $icon, $file] = $p;
+        $exists = is_file(__DIR__ . '/pages/' . $file);
+        $out[] = [
+            'group' => $group, 'key' => $key, 'title' => $title, 'icon' => $icon,
+            'href'  => '#/' . $key, 'spa' => true,
+            'url'   => $exists ? nativePageUrl($file) : null,
+        ];
+    }
+
+    // ===== 扩展功能（整页跳转 embed.php，原生壳承载） =====
+    // 「扩展设置」入口：插件经 admin_settings_tabs 钩子注入的聚合设置面板，
+    // 整页跳转 embed.php?settings=1（有注册钩子的插件启用时才显示）。
+    if (Plugin::hasHook('admin_settings_tabs')) {
+        $out[] = ['group' => '扩展功能', 'key' => 'ext-settings', 'title' => '扩展设置',
+            'icon' => 'settings', 'href' => $base . '/embed.php?settings=1&frame=ext-settings',
+            'spa' => false, 'url' => null];
+    }
+    $allPlugins = Plugin::scan();
+    uasort($allPlugins, function ($a, $b) {
+        $ae = !empty($a['enabled']);
+        $be = !empty($b['enabled']);
+        if ($ae !== $be) return $ae ? -1 : 1;
+        return strcmp($a['name'] ?? '', $b['name'] ?? '');
+    });
+    foreach ($allPlugins as $pName => $pInfo) {
+        if (empty($pInfo['enabled'])) continue;
+        // v2 已将 appcenter 插件并入核心（pages/appcenter.html SPA 页），仅当核心版页面存在时才去重
+        if ($pName === 'appcenter' && is_file(__DIR__ . '/pages/appcenter.html')) continue;
+        $dir = $pInfo['dir'] ?? '';
+        if ($dir === '' || !is_file($dir . '/admin.php')) continue;
+        $out[] = ['group' => '扩展功能', 'key' => 'plug-' . $pName, 'title' => $pInfo['title'] ?? $pInfo['name'] ?? $pName,
+            'icon' => 'plugin', 'href' => $base . '/embed.php?p=' . rawurlencode($pName) . '&frame=plug-' . rawurlencode($pName),
+            'spa' => false, 'url' => null];
+    }
+    $curTheme = Theme::current();
+    if ($curTheme !== '' && Theme::hasSettingsPage($curTheme)) {
+        $tInfo = Theme::getInfo($curTheme);
+        $out[] = ['group' => '扩展功能', 'key' => 'theme-' . $curTheme, 'title' => ($tInfo['title'] ?? $curTheme) . '设置',
+            'icon' => 'theme', 'href' => $base . '/embed.php?name=' . rawurlencode($curTheme) . '&frame=theme-' . rawurlencode($curTheme),
+            'spa' => false, 'url' => null];
+    }
+    return $out;
+}
+
+/**
+ * 统一侧边栏外壳渲染（index.php 与 embed.php 共用，确保「主题/插件配置页」与手写页风格一致）。
+ * $activeKey：当前高亮项的 key（SPA 传当前 route；配置页传 frame 标识）。SPA 外壳传 null，
+ * 由前端 hash 路由自行高亮。
+ */
+function nativeSidebar(string $siteName, ?string $activeKey = null): string
+{
+    $items  = extractMenuItems();
+    $groups = [];
+    foreach ($items as $it) {
+        $groups[$it['group']][] = $it;
+    }
+
+    // 当前高亮项所在的分组：插件 / 主题配置页（embed.php）的高亮项在「扩展功能」组，
+    // 必须让**那一组**默认展开 —— 否则打开插件配置时，侧边栏里代表当前页的那一项是收起来的。
+    // 服务端先标对（JS 未执行时也不会整列收起），前端 initMenuGroups() 再按同一规则确认一次。
+    $activeGroup = '';
+    if ($activeKey !== null && $activeKey !== '') {
+        foreach ($items as $it) {
+            if ($it['key'] === $activeKey) {
+                $activeGroup = $it['group'];
+                break;
+            }
+        }
+    }
+    $html  = '<aside class="n-side" id="n-side">'
+           . '<a class="n-side-brand" href="' . PEAR_BASE . '/index.php">'
+           . '<span class="n-brand-dot">导</span><span>' . Security::e($siteName) . '</span></a>'
+           . '<nav class="n-side-menu">';
+    foreach ($groups as $gtitle => $list) {
+        $groupKey = 'nav-group-' . substr(md5($gtitle), 0, 8);
+        // 没有高亮项时（SPA 外壳，路由在 hash 里，服务端算不出来）展开**第一组**，
+        // 之后由前端按 hash 路由自行切换。始终保证恰好有一组带 data-open，
+        // 避免 JS 没跑起来时侧边栏整列收起。
+        $firstGroup = array_keys($groups)[0] ?? '';
+        $groupOpen = ($activeGroup !== '') ? ($gtitle === $activeGroup) : ($gtitle === $firstGroup);
+        // data-open 是服务端给出的「这一组该展开」的权威标记（CSS 认它，JS 只是跟随）
+        $html .= '<section class="n-mg"' . ($groupOpen ? ' data-open="1"' : '') . ' data-nav-group="' . Security::eAttr($groupKey) . '">';
+        $html .= '<button type="button" class="n-mg-title" aria-expanded="' . ($groupOpen ? 'true' : 'false') . '"><span>' . Security::e($gtitle) . '</span><span class="n-mg-arrow" aria-hidden="true">⌄</span></button>';
+        $html .= '<div class="n-mg-items">';
+        foreach ($list as $it) {
+            $key = $it['key'];
+            $isOn = ($activeKey !== null && $activeKey === $key);
+            $cls = 'n-mi' . ($isOn ? ' on' : '');
+            $href = $it['href'];
+            $dataAtt = $it['spa'] ? ' data-route="' . Security::eAttr($key) . '"' : '';
+            $badge = $key === 'update' ? '<span class="n-side-dot" aria-label="发现新版本"' . (empty($_SESSION['has_new_version']) ? ' hidden' : '') . '></span>' : '';
+            $html .= '<a class="' . $cls . '" href="' . Security::eAttr($href) . '"' . $dataAtt . '><i class="n-mic" data-icon="' . Security::eAttr($it['icon']) . '"></i><span>' . Security::e($it['title']) . '</span>' . $badge . '</a>';
+        }
+        $html .= '</div></section>';
+    }
+    $html .= '</nav></aside><span class="n-mask" id="n-mask"></span>';
+    return $html;
+}
+
+/**
+ * 统一顶栏外壳渲染（含返回前台、用户名、退出）。
+ * $title：当前页标题文本。
+ */
+function nativeTopbar(string $title, string $adminUser, bool $titleDynamic = false): string
+{
+    $titleAttr = $titleDynamic ? ' id="n-head-title"' : '';
+    return '<header class="n-head">'
+         . '<button class="n-burger" id="n-burger" aria-label="菜单"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>'
+         . '<span class="n-head-title"' . $titleAttr . '>' . Security::e($title) . '</span>'
+         . '<div class="n-head-right">'
+         . '<a href="/" target="_blank" class="n-btn n-btn-text n-btn-sm" rel="noopener">前台首页</a>'
+         . '<span class="n-avatar" title="' . Security::eAttr($adminUser) . '">' . Security::e(mb_substr($adminUser, 0, 1)) . '</span>'
+         . '<span class="n-hide-xs" style="font-size:12.5px">' . Security::e($adminUser) . '</span>'
+         . '<button class="n-btn n-btn-text n-btn-sm" id="n-logout" title="退出登录"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M16 8l4 4-4 4M20 12H10"/></svg></button>'
+         . '</div></header>';
 }
