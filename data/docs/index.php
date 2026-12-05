@@ -82,7 +82,7 @@ $docBase = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') 
     <li class="nav-item"><a href="#ch6-8" class="nav-link sub">6.8 图片ALT</a></li>
     <li class="nav-item"><a href="#ch6-9" class="nav-link sub">6.9 邮箱通知</a></li>
     <li class="nav-item"><a href="#ch6-10" class="nav-link sub">6.10 数据库备份</a></li>
-    <li class="nav-item"><a href="#ch6-11" class="nav-link sub">6.11 多用户 / 用户中心</a></li>
+    <li class="nav-item"><a href="#ch6-11" class="nav-link sub">6.11 支付中心 (payment)</a></li>
     <li class="nav-divider"></li>
     <li class="nav-item"><a href="#ch7" class="nav-link">第七章 参考文档</a></li>
     <li class="nav-item"><a href="#ch7-1" class="nav-link sub">7.1 API 接口</a></li>
@@ -1864,8 +1864,8 @@ Plugin::addFilter('module_styles', function ($css) {
       <section id="ch6-6" class="doc-section">
         <h2>6.6 友链自动收录 (auto-link)</h2>
         <p>当用户从挂了本站友链的外站点击进入时，系统自动检测来路、验证回链、抓取 TDK、检查违禁词与黑名单，通过后自动收录。</p>
-        <p><strong>工作流程</strong>：PHP 渲染页面时捕获 Referer → 过滤本站与搜索引擎 → 插件在 <code>after_footer</code> 钩子注入 JS，延迟 2 秒发送 <code>/api/?endpoint=auto-link&ref=xxx</code> → 后端 <code>AutoLinkModel::process()</code> 抓取对方首页验证回链、抓取 TDK、检查违禁词/黑名单/频率限制/重复域名 → 插入数据库。</p>
-        <p><strong>二次友链来访</strong>：已发布的来访收录站再次从友链点进来时，不重复收录，只记一次「最近来访」——首页「自动收录」按它倒序：谁最近来访谁排第一，下一次别人从友链进来就换位，不是永久锁定；被回访的格子直接显示来访日期（title 里同时给出收录日期）。老库没有 <code>sites.last_visit_at</code> 列时暂存到设置项 <code>autolink_last_visits</code>，不用跑升级也能生效。该区块只展示来源为 <code>auto</code> / <code>wormhole</code> 的站，手动投稿、后台添加不进入。</p>
+        <p><strong>工作流程</strong>：PHP 渲染页面时捕获 Referer → 过滤本站与搜索引擎 → <strong>已收录站的回访在渲染时直接记录</strong>；未收录的新站才由 <code>after_footer</code> 钩子注入的 JS 延迟 2 秒调用 <code>/api/?endpoint=auto-link&ref=xxx</code> → 后端 <code>AutoLinkModel::process()</code> 抓取对方首页验证回链、抓取 TDK、检查违禁词/黑名单/频率限制/重复域名 → 插入数据库。</p>
+        <p><strong>二次友链来访</strong>：已发布的收录站再次从友链点进来时（不限来源），不重复收录，只记一次「最近来访」——首页「自动收录」按它倒序：谁最近来访谁排第一，下一次别人从友链进来就换位，不是永久锁定；被回访的格子直接显示来访日期（title 里同时给出收录日期）。老库没有 <code>sites.last_visit_at</code> 列时暂存到设置项 <code>autolink_last_visits</code>，不用跑升级也能生效。该区块展示被来访过的站（不限来源，手动投稿/后台添加的站被友链带来访问也算），没被来访过的只补 <code>auto</code> / <code>wormhole</code> 的站。</p>
         <p><strong>收录证书（徽章）落地页</strong>：详情页生成的徽章链接指向该站自己的收录页（如 <code>/post/259.html</code>）。访客在别的站上点徽章进来时，当前就是该站的详情页，插件只把这次来访记到<strong>这个站</strong>头上（不按来路去收录挂徽章的站），首页「自动收录」随即把它排第一；站内跳转、搜索引擎来路和直接打开都不计，外站来路不限次数。</p>
         <p>配置项（后台插件管理页「友链收录」→ 管理，<code>/admin/plugin.php?p=auto-link</code>；键名统一 <code>plugin_auto-link_*</code>）：<code>plugin_auto-link_enable</code>（开关）、<code>plugin_auto-link_need_review</code>（是否需审核）、<code>plugin_auto-link_default_category</code>（默认分类）、<code>plugin_auto-link_banned_words</code>（违禁词）。</p>
         <table>

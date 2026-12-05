@@ -624,7 +624,7 @@ if ($msg) { adminAlert($msg, $msgType); }
 
 ## 内置插件一览
 
-内置插件全部默认关闭（当前 10 个：ad / article / vditor / wormhole / auto-link / lightbox / auto-alt / notify / dbtool / multiuser），安装后按需在后台「插件管理」启动。注：伪静态设置、提交收录、网站地图、友情链接、模块系统、黑名单已并入核心程序自带功能，**不再是插件**。各插件功能 / 数据库影响 / 钩子见在线文档第六章 6.1。
+内置插件全部默认关闭（当前 10 个：ad / article / vditor / wormhole / auto-link / lightbox / auto-alt / notify / dbtool / payment），安装后按需在后台「插件管理」启动。注：伪静态设置、提交收录、网站地图、友情链接、模块系统、黑名单已并入核心程序自带功能，**不再是插件**；multiuser 用户中心已于 2026-10-01 下线，其支付能力独立为 payment。各插件功能 / 数据库影响 / 钩子见在线文档第六章 6.1。
 
 ## 开发示例
 

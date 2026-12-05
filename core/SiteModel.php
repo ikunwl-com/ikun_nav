@@ -1259,7 +1259,8 @@ class SiteModel
     /**
      * 视为「自动收录」的来源标记（友链来访 referer 检测 / 虫洞联盟自动创建）
      *
-     * 首页「自动收录」区块只展示来访收录（这两类），手动投稿 / 后台添加不进这个列表。
+     * 首页「自动收录」区块里，没被友链/徽章来访过的站只列这两类；
+     * 被来访过的站不受来源限制（手动投稿的站也可能被友链带进来）。
      */
     private const AUTO_SOURCES = ['auto', 'wormhole'];
 
@@ -1365,11 +1366,12 @@ class SiteModel
     }
 
     /**
-     * 首页「自动收录」列表：只取来访收录（友链 / 虫洞），最近进来的排第一
+     * 首页「自动收录」列表：来访的站排前面，没被来访过的补来访收录（auto / wormhole）
      *
      * 排序：最近来访时间倒序（谁最新进来谁第一）→ 其余按收录时间倒序。
+     * 被友链/徽章来访过的站一律参与排序，不限来源（手动投稿、后台添加的站被友链带流量时也算），
+     * 否则会出现“同一个来路，自动收录的站好使、手动加的站不好使”。
      * 有 last_visit_at 列时交给 SQL 排；老库没升级则读 settings 暂存记录，在 PHP 里排。
-     * 老库没有 source 列时退化为纯按收录时间倒序。
      */
     public function getNewestAutoFirst(int $limit = 15): array
     {
@@ -1379,29 +1381,33 @@ class SiteModel
         $tblCats     = Database::table('categories');
         $newestOrder = self::hasPublishedAt() ? 'COALESCE(s.published_at, s.created_at)' : 's.created_at';
 
-        // 自动收录只列来访收录（友链 / 虫洞），手动投稿、后台添加不进这个区块
-        $where = "s.status = 'published'";
+        // 没被来访过的站只列来访收录；被来访过的不限来源
+        $sourceCond = '';
         if (self::hasSource()) {
-            $where .= " AND s.source IN ('" . implode("', '", self::AUTO_SOURCES) . "')";
+            $sourceCond = "s.source IN ('" . implode("', '", self::AUTO_SOURCES) . "')";
         }
 
-        $select = "SELECT s.*, c.slug AS category_slug FROM {$tblSites} s
+        $base = "SELECT s.*, c.slug AS category_slug FROM {$tblSites} s
              LEFT JOIN {$tblCats} c ON s.category_id = c.id
-             WHERE {$where}";
+             WHERE s.status = 'published'";
 
         if (self::hasLastVisitAt()) {
-            // last_visit_at 有值的排前面，再按来访时间倒序（谁最新来访谁第一）
+            $cond = $sourceCond !== ''
+                ? "({$sourceCond} OR s.last_visit_at IS NOT NULL)"
+                : 's.last_visit_at IS NOT NULL';
             return Database::query(
-                "{$select}
+                "{$base} AND {$cond}
                  ORDER BY s.last_visit_at IS NULL, s.last_visit_at DESC, {$newestOrder} DESC LIMIT ?",
                 [$limit]
             );
         }
 
-        // 老库：先按 settings 里暂存的来访记录排，暂存里没有的按收录时间倒序补足
-        $map = $this->getVisitMap();
+        // 老库：来访记录暂存在 settings 里
+        $map          = $this->getVisitMap();
+        $sourceSuffix = $sourceCond !== '' ? " AND {$sourceCond}" : '';
+
         if (empty($map)) {
-            return Database::query("{$select} ORDER BY {$newestOrder} DESC LIMIT ?", [$limit]);
+            return Database::query("{$base}{$sourceSuffix} ORDER BY {$newestOrder} DESC LIMIT ?", [$limit]);
         }
 
         $visitIds = [];
@@ -1416,7 +1422,8 @@ class SiteModel
         $visited = [];
         if (!empty($visitIds)) {
             $marks   = implode(',', array_fill(0, count($visitIds), '?'));
-            $visited = Database::query("{$select} AND s.id IN ({$marks})", $visitIds);
+            // 来访过的站不限来源
+            $visited = Database::query("{$base} AND s.id IN ({$marks})", $visitIds);
         }
 
         $visitedIds = [];
@@ -1431,11 +1438,11 @@ class SiteModel
         $restLimit = max(0, $limit - count($visited));
         $rest      = [];
         if ($restLimit > 0) {
-            $sql    = "{$select} ORDER BY {$newestOrder} DESC LIMIT ?";
+            $sql    = "{$base}{$sourceSuffix} ORDER BY {$newestOrder} DESC LIMIT ?";
             $params = [$restLimit];
             if (!empty($visitedIds)) {
                 $marks  = implode(',', array_fill(0, count($visitedIds), '?'));
-                $sql    = "{$select} AND s.id NOT IN ({$marks}) ORDER BY {$newestOrder} DESC LIMIT ?";
+                $sql    = "{$base}{$sourceSuffix} AND s.id NOT IN ({$marks}) ORDER BY {$newestOrder} DESC LIMIT ?";
                 $params = array_merge($visitedIds, [$restLimit]);
             }
             $rest = Database::query($sql, $params);

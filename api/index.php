@@ -426,8 +426,9 @@ function api_submit(): void
     }
 
     // 提交前置闸门：插件可一票否决（如会员/权限类插件要求“某等级以上才能提交站点”）
+    // uid 恒为 0：用户中心（multiuser）已于 2026-10-01 下线，核心里不再有登录用户
     $submitGate = Plugin::filter('site_submit_allow', ['allow' => true, 'reason' => ''], [[
-        'uid'         => class_exists('MultiUser') ? (int)MultiUser::id() : 0,
+        'uid'         => 0,
         'ip'          => $ip,
         'category_id' => $cat,
     ]]);

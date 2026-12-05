@@ -47,6 +47,13 @@ Plugin::registerHook('after_footer', function () {
         (new AutoLinkModel())->recordPageVisit($pageSiteId);
         return;
     }
+
+    // 首页等普通页面：先同步处理“已收录站回访”——只写一个时间戳、不抓外网，页面渲染时立即生效，
+    // 不再依赖前端 2 秒后的图片请求（访客提前跳走、浏览器拦图片都会漏记）；新站才交给异步 JS
+    $autoLink = new AutoLinkModel();
+    if ($autoLink->recordRefererVisit()) {
+        return;
+    }
     ?>
 <!-- 友链自动收录插件：异步检测 Referer，不影响页面加载 -->
 <script>

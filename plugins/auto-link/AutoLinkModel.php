@@ -75,14 +75,12 @@ class AutoLinkModel
             ];
         }
 
-        // 8. 重复检测：已收录的不再重复收录；已发布的来访收录站再点回来则记一次来访
-        //    （这一步必须放在频率限制之前：老站回访只是更新一个时间戳，不该被“新增收录”的 3 次/6 小时限额挡住）
+        // 8. 重复检测：已收录的不再重复收录；已发布的站再点回来就记一次来访
+        //    （不限来源：手动投稿 / 后台上传的站被友链带流量时同样算来访，不该“有的站好使有的站不好使”）
         $existingSite = $this->findExistingSite($domain, $refererHost);
         if ($existingSite) {
             $siteId = (int)$existingSite['id'];
-            $source = (string)($existingSite['source'] ?? '');
-            $isAuto = in_array($source, ['auto', 'wormhole'], true);
-            if ($existingSite['status'] === 'published' && $isAuto && (new SiteModel())->touchVisit($siteId)) {
+            if ($existingSite['status'] === 'published' && (new SiteModel())->touchVisit($siteId)) {
                 return ['success' => false, 'action' => 'revisit', 'message' => "二次友链来访，按最近来访排序(ID={$siteId})"];
             }
             return ['success' => false, 'action' => 'exists', 'message' => "已收录(ID={$siteId})"];
@@ -149,6 +147,45 @@ class AutoLinkModel
         $ip = Security::getClientIP();
         if ((new SiteModel())->touchVisit($siteId)) {
             Logger::log('autolink', "站点页来访：ID={$siteId} 来路={$domain} IP={$ip}");
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 首页/普通页面上的友链来访：来路域名是已收录的站时，立即记一次来访
+     *
+     * 这一步只写一个时间戳、不抓外网，所以放在页面渲染时同步做；
+     * 前端 2 秒后的图片请求只留给“还没收录、需要抓页面验证回链”的新站。
+     * 这样访客点完友链马上跳走、或浏览器拦了图片请求，也不会漏记。
+     */
+    public function recordRefererVisit(): bool
+    {
+        $referer = $_SERVER['HTTP_REFERER'] ?? '';
+        if ($referer === '') {
+            return false;
+        }
+        $domain = Security::extractDomain($referer);
+        if ($domain === '' || $this->isSelfDomain($domain) || $this->isSearchEngine($domain)) {
+            return false;
+        }
+        $host = (string)(parse_url($referer, PHP_URL_HOST) ?: '');
+        $host = (string)preg_replace('/:\d+$/', '', $host);
+        if ($host === '') {
+            return false;
+        }
+        $clientIp = Security::getClientIP();
+        $screen   = BlacklistModel::screenRequest($clientIp, $domain);
+        if (!empty($screen['blocked'])) {
+            return false;
+        }
+        $existing = $this->findExistingSite($domain, $host);
+        if (!$existing || $existing['status'] !== 'published') {
+            return false;
+        }
+        $siteId = (int)$existing['id'];
+        if ((new SiteModel())->touchVisit($siteId)) {
+            Logger::log('autolink', "友链来访（同步）：{$domain} → ID={$siteId}");
             return true;
         }
         return false;
