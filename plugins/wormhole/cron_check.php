@@ -292,7 +292,6 @@ function fetchPageContent(string $url): ?string
     $error = curl_error($ch);
     // 重定向后的最终 URL，需再次校验非内网地址（防 SSRF）
     $effectiveUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
-    curl_close($ch);
 
     if ($error || $httpCode >= 400) {
         whLog("抓取失败: {$url} 状态码={$httpCode} 错误=" . ($error ?: '无') . " 最终URL=" . ($effectiveUrl ?: '-'));

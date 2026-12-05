@@ -27,6 +27,18 @@ if ($origin && $host) {
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
 
+// 只给本站提交页用：否则任何人都能调用并消耗站长的 5118 额度
+if (setting('enable_submit', '1') !== '1') {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => '站点未开放提交收录'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (!Security::verifyCSRFToken($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $_POST['csrf_token'] ?? '')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'CSRF 校验失败，请刷新页面后重试'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 $ip = Security::getClientIP();
 
 // 频率限制：每 IP 每分钟最多 10 次
@@ -119,7 +131,6 @@ curl_setopt_array($ch, [
 $response = curl_exec($ch);
 $err = curl_error($ch);
 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);
 
 Logger::log('api_5118', "5118响应 [domain={$domain}] HTTP={$httpCode}");
 

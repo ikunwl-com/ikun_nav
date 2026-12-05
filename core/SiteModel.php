@@ -204,12 +204,12 @@ class SiteModel
         Database::execute($sql, [$siteId, $today, $count, $count]);
 
         // 每天只清理一次（用文件标记记录上次清理日期，避免每次写入都执行 DELETE）
-        $this->cleanupDailyStatsIfNeeded(7);
+        $this->cleanupDailyStatsIfNeeded(30);
     }
 
     /**
      * 每天只执行一次清理（基于文件标记，避免高频 DELETE）
-     * 保留 7 天数据用于详情页趋势表
+     * 保留 30 天数据：详情页趋势、卡片 7 日点入、日/周/月榜都从这里取
      */
     private function cleanupDailyStatsIfNeeded(int $keepDays = 7): void
     {
@@ -657,6 +657,7 @@ class SiteModel
         'submit_ip'    => '',
         'submit_email' => '',
         'subtitle'     => '',
+        'source'       => '',
     ];
 
     public function create(array $data): int
@@ -664,10 +665,16 @@ class SiteModel
         $tbl = Database::table('sites');
         $tblDel = Database::table('deleted_ids');
 
-        $cols   = implode(', ', self::CREATE_FIELDS);
-        $marks  = implode(', ', array_fill(0, count(self::CREATE_FIELDS), '?'));
+        // source（收录来源）是后加字段：老库没跑升级时不能出现在 INSERT 里，否则报 Unknown column
+        $fields = self::CREATE_FIELDS;
+        if (self::hasSource()) {
+            $fields[] = 'source';
+        }
+
+        $cols   = implode(', ', $fields);
+        $marks  = implode(', ', array_fill(0, count($fields), '?'));
         $values = [];
-        foreach (self::CREATE_FIELDS as $field) {
+        foreach ($fields as $field) {
             $values[] = $data[$field] ?? (self::CREATE_DEFAULTS[$field] ?? null);
         }
 
@@ -683,15 +690,17 @@ class SiteModel
                 "INSERT INTO {$tbl} (id, {$cols}) VALUES (?, {$marks})",
                 array_merge([$gapId], $values)
             );
-            self::clearRankingCache();
-            return $gapId;
+            $newId = $gapId;
+        } else {
+            // 2) 没有可复用的空缺 ID，正常自增插入
+            $newId = Database::insert(
+                "INSERT INTO {$tbl} ({$cols}) VALUES ({$marks})",
+                $values
+            );
         }
-
-        // 2) 没有可复用的空缺 ID，正常自增插入
-        $newId = Database::insert(
-            "INSERT INTO {$tbl} ({$cols}) VALUES ({$marks})",
-            $values
-        );
+        if (self::hasPublishedAt()) {
+            Database::execute("UPDATE {$tbl} SET published_at = NOW() WHERE id = ? AND status = 'published'", [$newId]);
+        }
         self::clearRankingCache();
         return $newId;
     }
@@ -718,6 +727,10 @@ class SiteModel
 
         if (empty($fields)) {
             return 0;
+        }
+        // 首次上线才记收录时间，下线后再上线保留原值
+        if (($data['status'] ?? '') === 'published' && self::hasPublishedAt()) {
+            $fields[] = 'published_at = COALESCE(published_at, NOW())';
         }
 
         $params[] = $id;
@@ -1149,12 +1162,13 @@ class SiteModel
         // 缓存未命中，查询数据库
         $tblSites = Database::table('sites');
         $tblCats  = Database::table('categories');
+        $newestOrder = self::hasPublishedAt() ? 'COALESCE(s.published_at, s.created_at)' : 's.created_at';
 
         $newest = Database::query(
             "SELECT s.*, c.slug AS category_slug FROM {$tblSites} s
              LEFT JOIN {$tblCats} c ON s.category_id = c.id
              WHERE s.status = 'published'
-             ORDER BY s.created_at DESC LIMIT ?",
+             ORDER BY {$newestOrder} DESC LIMIT ?",
             [$limit]
         );
 
@@ -1225,5 +1239,305 @@ class SiteModel
         foreach (glob($pattern) as $file) {
             @unlink($file);
         }
+    }
+
+    /**
+     * sites 表是否已有 published_at 列
+     *
+     * 旧站覆盖新代码后、跑 install/upgrade_v2.php 之前还没有这一列，直接引用会让前台整页 500；
+     * 按请求缓存，升级后下一个请求自动生效。
+     */
+    public static function hasPublishedAt(): bool
+    {
+        static $has = null;
+        if ($has === null) {
+            $has = (bool)Database::queryOne("SHOW COLUMNS FROM " . Database::table('sites') . " LIKE 'published_at'");
+        }
+        return $has;
+    }
+
+    /**
+     * 视为「自动收录」的来源标记（友链来访 referer 检测 / 虫洞联盟自动创建）
+     *
+     * 首页「自动收录」区块只展示来访收录（这两类），手动投稿 / 后台添加不进这个列表。
+     */
+    private const AUTO_SOURCES = ['auto', 'wormhole'];
+
+    /**
+     * sites 表是否已有 source 列（收录来源：manual/auto/wormhole/admin/api）
+     *
+     * 与 hasPublishedAt 同理：老库没跑 install/upgrade_v2.php 前不能直接引用，
+     * 否则 INSERT/ORDER BY 里带上这一列会整页 500。按请求缓存，升级后下一个请求自动生效。
+     */
+    public static function hasSource(): bool
+    {
+        static $has = null;
+        if ($has === null) {
+            $has = (bool)Database::queryOne("SHOW COLUMNS FROM " . Database::table('sites') . " LIKE 'source'");
+        }
+        return $has;
+    }
+
+    /**
+     * sites 表是否已有 last_visit_at 列（最近一次友链来访时间）
+     *
+     * 同 hasSource：老库没跑 install/upgrade_v2.php 前不能引用这一列，按请求缓存。
+     */
+    public static function hasLastVisitAt(): bool
+    {
+        static $has = null;
+        if ($has === null) {
+            $has = (bool)Database::queryOne("SHOW COLUMNS FROM " . Database::table('sites') . " LIKE 'last_visit_at'");
+        }
+        return $has;
+    }
+
+    /**
+     * 记一次友链来访（只对已发布站点生效）
+     *
+     * 已收录站点二次从友链点进来时调用，首页「自动收录」据此按「最近来访」排序：
+     * 谁最后进来谁排第一，下一次别人进来就换位，不是永久置顶。
+     * 有 sites.last_visit_at 列时直接写库；老库没跑升级时暂存 settings，免升级也能生效。
+     */
+    public function touchVisit(int $id): bool
+    {
+        if ($id <= 0) {
+            return false;
+        }
+        if (!self::hasLastVisitAt()) {
+            return $this->rememberVisit($id);
+        }
+        try {
+            Database::execute(
+                "UPDATE " . Database::table('sites') . " SET last_visit_at = NOW() WHERE id = ? AND status = 'published'",
+                [$id]
+            );
+        } catch (Throwable $e) {
+            // 来访时间只是首页排序的辅助字段，SQL 失败已由 Database 记日志
+            return false;
+        }
+        self::clearRankingCache();
+        return true;
+    }
+
+    /** 老库没有 last_visit_at 列时，来访时间暂存到设置项里（id => Y-m-d H:i:s） */
+    private const VISIT_MAP_KEY = 'autolink_last_visits';
+    private const VISIT_MAP_MAX = 200;
+
+    /**
+     * 读取暂存的来访记录（仅在老库、没有 last_visit_at 列时使用）
+     * @return array [site_id => 'Y-m-d H:i:s']
+     */
+    public function getVisitMap(): array
+    {
+        try {
+            $raw = (string)(new SettingsModel())->get(self::VISIT_MAP_KEY, '');
+            $map = $raw !== '' ? json_decode($raw, true) : [];
+            return is_array($map) ? $map : [];
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    /** 暂存一条来访记录（仅在老库、没有 last_visit_at 列时使用） */
+    private function rememberVisit(int $id): bool
+    {
+        try {
+            $published = Database::queryOne(
+                "SELECT 1 FROM " . Database::table('sites') . " WHERE id = ? AND status = 'published' LIMIT 1",
+                [$id]
+            );
+            if (!$published) {
+                return false;
+            }
+            $map = $this->getVisitMap();
+            $map[(string)$id] = date('Y-m-d H:i:s');
+            if (count($map) > self::VISIT_MAP_MAX) {
+                arsort($map);
+                $map = array_slice($map, 0, self::VISIT_MAP_MAX, true);
+            }
+            (new SettingsModel())->set(self::VISIT_MAP_KEY, (string)json_encode($map, JSON_UNESCAPED_UNICODE));
+            self::clearRankingCache();
+            return true;
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * 首页「自动收录」列表：只取来访收录（友链 / 虫洞），最近进来的排第一
+     *
+     * 排序：最近来访时间倒序（谁最新进来谁第一）→ 其余按收录时间倒序。
+     * 有 last_visit_at 列时交给 SQL 排；老库没升级则读 settings 暂存记录，在 PHP 里排。
+     * 老库没有 source 列时退化为纯按收录时间倒序。
+     */
+    public function getNewestAutoFirst(int $limit = 15): array
+    {
+        $limit = max(1, min(100, $limit));
+
+        $tblSites    = Database::table('sites');
+        $tblCats     = Database::table('categories');
+        $newestOrder = self::hasPublishedAt() ? 'COALESCE(s.published_at, s.created_at)' : 's.created_at';
+
+        // 自动收录只列来访收录（友链 / 虫洞），手动投稿、后台添加不进这个区块
+        $where = "s.status = 'published'";
+        if (self::hasSource()) {
+            $where .= " AND s.source IN ('" . implode("', '", self::AUTO_SOURCES) . "')";
+        }
+
+        $select = "SELECT s.*, c.slug AS category_slug FROM {$tblSites} s
+             LEFT JOIN {$tblCats} c ON s.category_id = c.id
+             WHERE {$where}";
+
+        if (self::hasLastVisitAt()) {
+            // last_visit_at 有值的排前面，再按来访时间倒序（谁最新来访谁第一）
+            return Database::query(
+                "{$select}
+                 ORDER BY s.last_visit_at IS NULL, s.last_visit_at DESC, {$newestOrder} DESC LIMIT ?",
+                [$limit]
+            );
+        }
+
+        // 老库：先按 settings 里暂存的来访记录排，暂存里没有的按收录时间倒序补足
+        $map = $this->getVisitMap();
+        if (empty($map)) {
+            return Database::query("{$select} ORDER BY {$newestOrder} DESC LIMIT ?", [$limit]);
+        }
+
+        $visitIds = [];
+        foreach (array_keys($map) as $sid) {
+            $sid = (int)$sid;
+            if ($sid > 0) {
+                $visitIds[] = $sid;
+            }
+        }
+        $visitIds = array_slice($visitIds, 0, self::VISIT_MAP_MAX);
+
+        $visited = [];
+        if (!empty($visitIds)) {
+            $marks   = implode(',', array_fill(0, count($visitIds), '?'));
+            $visited = Database::query("{$select} AND s.id IN ({$marks})", $visitIds);
+        }
+
+        $visitedIds = [];
+        foreach ($visited as $i => $row) {
+            $visitedIds[] = (int)$row['id'];
+            $visited[$i]['last_visit_at'] = (string)($map[(string)$row['id']] ?? '');
+        }
+        usort($visited, function ($a, $b) {
+            return strcmp((string)$b['last_visit_at'], (string)$a['last_visit_at']);
+        });
+
+        $restLimit = max(0, $limit - count($visited));
+        $rest      = [];
+        if ($restLimit > 0) {
+            $sql    = "{$select} ORDER BY {$newestOrder} DESC LIMIT ?";
+            $params = [$restLimit];
+            if (!empty($visitedIds)) {
+                $marks  = implode(',', array_fill(0, count($visitedIds), '?'));
+                $sql    = "{$select} AND s.id NOT IN ({$marks}) ORDER BY {$newestOrder} DESC LIMIT ?";
+                $params = array_merge($visitedIds, [$restLimit]);
+            }
+            $rest = Database::query($sql, $params);
+        }
+
+        return array_merge(array_slice($visited, 0, $limit), $rest);
+    }
+
+    /**
+     * 批量取一组站点最近 N 天每天的点入（site_daily_stats.views），一条 SQL 搞定，供卡片迷你折线用
+     * @return array [site_id => [最早一天, ..., 今天]]，没有数据的日子补 0
+     */
+    public function getDailyViewsBatch(array $ids, int $days = 7): array
+    {
+        $ids = self::filterIds($ids);
+        if (empty($ids)) {
+            return [];
+        }
+        $days = max(1, min(30, $days));
+        $dates = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $dates[] = date('Y-m-d', strtotime("-{$i} days"));
+        }
+        $result = [];
+        foreach ($ids as $id) {
+            $result[$id] = array_fill_keys($dates, 0);
+        }
+        $tbl = Database::table('site_daily_stats');
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $rows = Database::query(
+            "SELECT site_id, stat_date, views FROM {$tbl}
+             WHERE site_id IN ({$placeholders}) AND stat_date >= ?",
+            array_merge($ids, [$dates[0]])
+        );
+        foreach ($rows as $r) {
+            $sid = (int)$r['site_id'];
+            if (isset($result[$sid][$r['stat_date']])) {
+                $result[$sid][$r['stat_date']] = (int)$r['views'];
+            }
+        }
+        return array_map('array_values', $result);
+    }
+
+    /**
+     * 按近 N 天点入总数排的榜单（日榜 1、周榜 7、月榜 30），结果带 period_views
+     */
+    public function getPeriodRanking(int $days, int $limit = 10): array
+    {
+        $days = max(1, min(30, $days));
+        $tblSites = Database::table('sites');
+        $tblCats  = Database::table('categories');
+        $tblStats = Database::table('site_daily_stats');
+        return Database::query(
+            "SELECT s.*, c.slug AS category_slug, d.period_views FROM {$tblSites} s
+             LEFT JOIN {$tblCats} c ON s.category_id = c.id
+             JOIN (SELECT site_id, SUM(views) AS period_views FROM {$tblStats}
+                   WHERE stat_date >= ? GROUP BY site_id) d ON d.site_id = s.id
+             WHERE s.status = 'published' AND d.period_views > 0
+             ORDER BY d.period_views DESC, s.id ASC LIMIT ?",
+            [date('Y-m-d', strtotime('-' . ($days - 1) . ' days')), $limit]
+        );
+    }
+
+    /**
+     * 各榜单相对「昨天最后一次看到的名次」的变化
+     *
+     * settings 里存两份快照：ranking_cur（今天最新的名次）和 ranking_prev（上一个自然日结束时的名次）。
+     * 跨天后第一次调用时 cur 滚动成 prev，所以不需要计划任务。
+     *
+     * @param array $lists [榜单key => 站点行数组（按名次排好）]
+     * @return array [榜单key => [site_id => 名次变化（正数=上升）| 'new'（昨天不在榜）]]，没有昨天快照时为空
+     */
+    public function getRankChanges(array $lists): array
+    {
+        $current = [];
+        foreach ($lists as $key => $rows) {
+            $current[$key] = array_map('intval', array_column((array)$rows, 'id'));
+        }
+
+        $settings = new SettingsModel();
+        $today = date('Y-m-d');
+        $cur  = json_decode((string)$settings->get('ranking_cur', ''), true);
+        $prev = json_decode((string)$settings->get('ranking_prev', ''), true);
+
+        if (is_array($cur) && ($cur['date'] ?? '') !== $today) {
+            $prev = $cur;
+            $settings->set('ranking_prev', json_encode($prev));
+        }
+        if (!is_array($cur) || ($cur['date'] ?? '') !== $today || ($cur['lists'] ?? null) !== $current) {
+            $settings->set('ranking_cur', json_encode(['date' => $today, 'lists' => $current]));
+        }
+
+        $changes = [];
+        if (!is_array($prev) || empty($prev['lists'])) {
+            return $changes;
+        }
+        foreach ($current as $key => $ids) {
+            $old = array_flip($prev['lists'][$key] ?? []);
+            foreach ($ids as $rank => $id) {
+                $changes[$key][$id] = isset($old[$id]) ? $old[$id] - $rank : 'new';
+            }
+        }
+        return $changes;
     }
 }

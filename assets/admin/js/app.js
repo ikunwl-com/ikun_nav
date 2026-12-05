@@ -593,7 +593,7 @@
 
             progressStart();
             content.innerHTML = skeletonHtml();
-            var pre = pg.js ? loadScript(nav.base + '/js/' + pg.js).catch(function () {}) : Promise.resolve();
+            var pre = pg.js ? loadScript('/assets/admin/js/' + pg.js).catch(function () {}) : Promise.resolve();
             pre.then(function () { return fetch(pg.url, { credentials: 'same-origin' }); }).then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.text();
@@ -738,16 +738,49 @@
         }
         if (dot) dot.hidden = !hasUpdate;
     };
-    nav.checkUpdateBadge = function () {
-        if (!nav.csrfToken) return;
-        var lastCheck = parseInt(sessionStorage.getItem('nav_update_last_check') || '0', 10);
-        var now = Date.now();
-        if (now - lastCheck < 3600000) return;
-        post(nav.apiBase + '/update.php', { action: 'check' }, { showProgress: false }).then(function (r) {
-            sessionStorage.setItem('nav_update_last_check', String(now));
-            if (r && r.success) nav.syncUpdateBadge(!!r.has_update);
-        }).catch(function () {});
+    nav.showUpdatePrompt = function (r) {
+        if (!r || !r.has_update || !nav.modal) return;
+        var version = String(r.version || '');
+        if (nav.updatePromptVersion === version) return;
+        var dismissed = {};
+        try { dismissed = JSON.parse(localStorage.getItem('nav_update_dismissed') || '{}'); } catch (e) {}
+        if (dismissed.version === version && Number(dismissed.until || 0) > Date.now()) return;
+        nav.updatePromptVersion = version;
+
+        var changelog = r.changelog ? '<div class="n-log" style="max-height:180px;margin-top:10px">' + esc(r.changelog) + '</div>' : '';
+        nav.modal({
+            title: '发现新版本 v' + version,
+            width: 520,
+            content: '<div>当前版本 <strong>v' + esc(r.currentVersion || '') + '</strong>，可更新到 <strong>v' + esc(version) + '</strong>。</div>' + changelog,
+            buttons: [
+                { text: '暂不更新', onClick: function (close) {
+                    try { localStorage.setItem('nav_update_dismissed', JSON.stringify({ version: version, until: Date.now() + 86400000 })); } catch (e) {}
+                    close();
+                }},
+                { text: '前往更新', class: 'n-btn-primary', onClick: function (close) {
+                    close();
+                    var link = document.querySelector('.n-mi[data-route="update"]');
+                    if (link) link.click();
+                }}
+            ]
+        });
     };
+    nav.checkUpdateBadge = function () {
+        if (!nav.csrfToken || nav.updateCheckRunning) return;
+        nav.updateCheckRunning = true;
+        post(nav.apiBase + '/update.php', { action: 'check' }, { showProgress: false }).then(function (r) {
+            if (r && r.success) {
+                nav.syncUpdateBadge(!!r.has_update);
+                if (r.has_update) nav.showUpdatePrompt(r);
+            }
+        }).catch(function () {}).then(function () { nav.updateCheckRunning = false; });
+    };
+    nav.startUpdatePolling = function () {
+        nav.checkUpdateBadge();
+        if (!nav.updatePollTimer) nav.updatePollTimer = setInterval(nav.checkUpdateBadge, 300000);
+    };
+
+    /* ---------- 极简 SVG 图表（无 echarts） ---------- */
 
     /* ---------- 极简 SVG 图表（无 echarts） ---------- */
     function fmtNum(n) {
@@ -813,11 +846,11 @@
         });
     }
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function () { paintIcons(); initMenuGroups(); nav.checkUpdateBadge(); });
+        document.addEventListener('DOMContentLoaded', function () { paintIcons(); initMenuGroups(); nav.startUpdatePolling(); });
     } else {
         paintIcons();
         initMenuGroups();
-        nav.checkUpdateBadge();
+        nav.startUpdatePolling();
     }
     nav.paintIcons = paintIcons;
 })(window, document);

@@ -159,7 +159,6 @@ class WormholeModel
                 CURLOPT_ENCODING       => '',
             ]);
             $html = curl_exec($ch);
-            curl_close($ch);
         }
         
         // curl 失败，回退到 file_get_contents

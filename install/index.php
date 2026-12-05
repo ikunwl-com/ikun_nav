@@ -10,7 +10,11 @@ session_start();
 $configFile = __DIR__ . '/../config.php';
 $lockFile = __DIR__ . '/../install.lock';
 
-if (file_exists($lockFile)) {
+// 刚装完的这一次放行完成页（step=3），否则锁文件已写入，完成页永远显示不出来
+$justInstalled = !empty($_SESSION['install_just_done']) && ($_GET['step'] ?? '') === '3';
+unset($_SESSION['install_just_done']);
+
+if (file_exists($lockFile) && !$justInstalled) {
     die('<div style="text-align:center;padding:80px;font-family:sans-serif;">
         <h2 style="color:#667eea">系统已安装</h2>
         <p style="color:#888">如需重新安装，请删除 <code>根目录/install.lock</code> 文件和 <code>根目录/config.php</code> 文件</p>

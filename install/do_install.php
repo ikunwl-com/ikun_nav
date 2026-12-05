@@ -8,7 +8,7 @@ if (!defined('INSTALL_CONTEXT')) {
     define('INSTALL_CONTEXT', true);
 }
 
-session_start();
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
 
 // 安装锁检查：已安装则拒绝执行
 $lockFile = __DIR__ . '/../install.lock';
@@ -111,7 +111,7 @@ $defaultCategories = [
 ];
 
 $catTbl = $dbPrefix . 'categories';
-$catStmt = $pdo->prepare("INSERT INTO `{$catTbl}` (slug, name, icon, sort_order, show_count, is_show, fill_sort) VALUES (?, ?, ?, ?, 12, 1, 'newest')");
+$catStmt = $pdo->prepare("INSERT IGNORE INTO `{$catTbl}` (slug, name, icon, sort_order, show_count, is_show, fill_sort) VALUES (?, ?, ?, ?, 12, 1, 'newest')");
 foreach ($defaultCategories as $cat) {
     $catStmt->execute($cat);
 }
@@ -119,8 +119,8 @@ foreach ($defaultCategories as $cat) {
 // 4. 导入默认设置（仅核心设置，插件配置在各插件启用时写入）
 $settingsTbl = $dbPrefix . 'settings';
 $defaultSettings = [
-    'site_name'           => '',
-    'site_slogan'         => '',
+    'site_name'           => '懒人导航',
+    'site_slogan'         => '精选优质站点，一个页面搞定日常上网需求',
     'site_logo'           => '',
     'site_footer'         => '',
     'home_featured_count' => '6',
@@ -156,7 +156,8 @@ $defaultSettings = [
     // 新增插件只需放入 plugins/ 目录，无需修改安装脚本
 ];
 
-$settingStmt = $pdo->prepare("INSERT INTO `{$settingsTbl}` (setting_key, setting_value) VALUES (?, ?)");
+// 重复安装到同一库时：已有分类/设置保留原值，管理员改用这次填的密码，而不是唯一键冲突致命错误
+$settingStmt = $pdo->prepare("INSERT IGNORE INTO `{$settingsTbl}` (setting_key, setting_value) VALUES (?, ?)");
 foreach ($defaultSettings as $k => $v) {
     $settingStmt->execute([$k, $v]);
 }
@@ -165,7 +166,8 @@ foreach ($defaultSettings as $k => $v) {
 $adminTbl = $dbPrefix . 'admins';
 $passHash = password_hash($adminPass, PASSWORD_BCRYPT);
 
-$adminStmt = $pdo->prepare("INSERT INTO `{$adminTbl}` (username, password_hash, email, status) VALUES (?, ?, ?, 1)");
+$adminStmt = $pdo->prepare("INSERT INTO `{$adminTbl}` (username, password_hash, email, status) VALUES (?, ?, ?, 1)
+    ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), email = VALUES(email), status = 1");
 $adminStmt->execute([$adminUser, $passHash, $adminEmail]);
 
 // 5.1 创建默认模块（核心模块系统）
@@ -230,6 +232,7 @@ file_put_contents($lockFile, date('Y-m-d H:i:s'));
 
 // 9. 清除安装 session
 unset($_SESSION['install_csrf']);
+$_SESSION['install_just_done'] = true;
 
 // 跳转到成功页面
 header('Location: ?step=3');
@@ -301,10 +304,13 @@ function getTableSQL(string $prefix): array
             clicks_in INT DEFAULT 0 COMMENT '点入统计（排行榜用）',
             clicks_out INT DEFAULT 0 COMMENT '点出统计（排行榜用）',
             status ENUM('published','pending','rejected','offline') DEFAULT 'pending' COMMENT '状态',
+            source VARCHAR(20) NOT NULL DEFAULT '' COMMENT '收录来源(manual=手动投稿/auto=友链来访/wormhole=虫洞联盟/admin=后台添加/api=开放接口)',
             submit_ip VARCHAR(50) DEFAULT '' COMMENT '提交者IP',
             submit_email VARCHAR(100) NOT NULL DEFAULT '' COMMENT '提交者邮箱（审核结果通知用）',
-            // 注：虫洞联盟的 wormhole_* 字段不在这里建了 —— 2026-09-20 起随插件走，
-            // 由 plugins/wormhole/schema.php 声明、插件启用时自动添加（见该文件头部说明）。
+            -- 注：虫洞联盟的 wormhole_* 字段不在这里建了 —— 2026-09-20 起随插件走，
+            -- 由 plugins/wormhole/schema.php 声明、插件启用时自动添加（见该文件头部说明）。
+            published_at TIMESTAMP NULL DEFAULT NULL COMMENT '收录时间(首次审核通过)',
+            last_visit_at TIMESTAMP NULL DEFAULT NULL COMMENT '最近一次友链来访时间(首页自动收录按此排序)',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             INDEX idx_category (category_id),
@@ -449,6 +455,40 @@ function getTableSQL(string $prefix): array
             INDEX idx_site_id (site_id),
             INDEX idx_stat_date (stat_date)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='站点日统计表(趋势图数据源)';",
+
+        // 开放 API 密钥表（字段与 install/upgrade_v2.php 的 api_keys 保持一致）
+        "CREATE TABLE IF NOT EXISTS `{$prefix}api_keys` (
+            id INT PRIMARY KEY AUTO_INCREMENT COMMENT '主键自增',
+            api_key VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'API Key',
+            api_secret VARCHAR(128) NULL DEFAULT '' COMMENT 'API Secret(用于签名验证)',
+            name VARCHAR(100) NOT NULL DEFAULT '' COMMENT '密钥名称/备注',
+            status TINYINT NOT NULL DEFAULT 1 COMMENT '状态(1=启用,0=禁用)',
+            rate_limit_per_minute INT NOT NULL DEFAULT 60 COMMENT '每分钟调用限制',
+            rate_limit_per_hour INT NOT NULL DEFAULT 1000 COMMENT '每小时调用限制',
+            rate_limit_per_day INT NOT NULL DEFAULT 10000 COMMENT '每天调用限制',
+            call_count BIGINT NOT NULL DEFAULT 0 COMMENT '总调用次数',
+            last_call_at TIMESTAMP NULL DEFAULT NULL COMMENT '上次调用时间',
+            expires_at TIMESTAMP NULL DEFAULT NULL COMMENT '过期时间(NULL=永不过期)',
+            created_by INT NOT NULL DEFAULT 0 COMMENT '创建者管理员ID',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+            UNIQUE KEY uk_api_key (api_key),
+            INDEX idx_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='API开放接口密钥表';",
+
+        // 开放 API 限流表（字段与 install/upgrade_v2.php 的 api_rate_limit 保持一致）
+        "CREATE TABLE IF NOT EXISTS `{$prefix}api_rate_limit` (
+            id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键自增',
+            api_key VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'API Key(或IP)',
+            period ENUM('minute','hour','day') NOT NULL COMMENT '统计周期',
+            period_key VARCHAR(20) NOT NULL DEFAULT '' COMMENT '周期键值(如202401011200)',
+            call_count INT NOT NULL DEFAULT 0 COMMENT '调用次数',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+            UNIQUE KEY uk_key_period (api_key, period, period_key),
+            INDEX idx_api_key (api_key),
+            INDEX idx_period_key (period_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='API调用限流记录表';",
 
         // 文章表（由 article 插件启用时创建，不在核心安装时创建）
     ];

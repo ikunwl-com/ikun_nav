@@ -27,7 +27,7 @@ if ($captchaEnabled) {
     }
     $_SESSION['admin_captcha'] = $code;
 }
-$cssVer = @filemtime(__DIR__ . '/css/app.css') ?: time();
+$cssVer = @filemtime(__DIR__ . '/../assets/admin/css/app.css') ?: time();
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -36,7 +36,7 @@ $cssVer = @filemtime(__DIR__ . '/css/app.css') ?: time();
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>登录 - <?= Security::e($siteName) ?> 管理后台</title>
-<link rel="stylesheet" href="<?= PEAR_BASE ?>/css/app.css?v=<?= $cssVer ?>">
+<link rel="stylesheet" href="/assets/admin/css/app.css?v=<?= $cssVer ?>">
 <script>if (window.self != window.top) { top.location.reload(); }</script>
 </head>
 <body>

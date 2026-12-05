@@ -16,6 +16,13 @@ require_once __DIR__ . '/../core/ApiRoutes.php';
 if (APP_DEBUG) {
     ini_set('display_errors', '0');
     set_error_handler(function ($errno, $errstr, $errfile, $errline) {
+        // 尊重 @ 屏蔽：否则 @file_get_contents 之类的预期失败也会让整个接口 500
+        if (!(error_reporting() & $errno)) return false;
+        // 弃用提示只记日志：升级 PHP 后（如 8.5 的 curl_close）不该把接口打成 500
+        if ($errno === E_DEPRECATED || $errno === E_USER_DEPRECATED) {
+            error_log("API Deprecated: $errstr in $errfile:$errline");
+            return true;
+        }
         error_log("API Error [$errno]: $errstr in $errfile:$errline");
         header('Content-Type: application/json; charset=utf-8');
         http_response_code(500);
@@ -37,6 +44,13 @@ if (APP_DEBUG) {
     });
 } else {
     set_error_handler(function ($errno, $errstr, $errfile, $errline) {
+        // 尊重 @ 屏蔽：否则 @file_get_contents 之类的预期失败也会让整个接口 500
+        if (!(error_reporting() & $errno)) return false;
+        // 弃用提示只记日志，不中断接口
+        if ($errno === E_DEPRECATED || $errno === E_USER_DEPRECATED) {
+            error_log("API Deprecated: $errstr in $errfile:$errline");
+            return true;
+        }
         error_log("API Error [$errno]: $errstr in $errfile:$errline");
         header('Content-Type: application/json; charset=utf-8');
         http_response_code(500);
@@ -374,7 +388,7 @@ function api_submit(): void
     $br_shenma = (int)($input['br_shenma'] ?? 0);
 
     // 统一标题策略：副标题未单独填写且名称里混写了分隔符（如 "XX导航 - 专业资源站"）时自动拆分
-    if ($subtitle === '' && preg_match('/[\s\-ー|｜,，、]+/u', $name)) {
+    if ($subtitle === '') {
         $split = splitSiteTitle($name);
         $name = $split['name'];
         $subtitle = $split['subtitle'];
@@ -382,6 +396,9 @@ function api_submit(): void
 
     if (empty($name) || empty($url)) {
         Security::jsonOutput(['success' => false, 'message' => '名称和网址不能为空'], 400);
+    }
+    if ($cat <= 0 && setting('submit_require_category', '1') !== '1') {
+        $cat = (int)setting('submit_default_category', '0');
     }
     if ($cat <= 0) {
         Security::jsonOutput(['success' => false, 'message' => '请选择分类'], 400);
@@ -465,6 +482,7 @@ function api_submit(): void
         'title'        => $name,
         'keywords'     => implode(',', $tags),
         'status'       => $status,
+        'source'       => 'manual',
         'submit_ip'    => $ip,
         'submit_email' => $email,
         'br_pc'        => $br_pc,
@@ -699,6 +717,83 @@ function api_go_event(): void
 // ==================== 评分 & 反馈 API ====================
 
 /**
+ * GET /api/badge?id=123&style=light|dark - 收录证书徽章（SVG），供站长以 <img> 嵌入自己的网站
+ */
+function api_badge(): void
+{
+    $id    = Security::int($_GET['id'] ?? 0);
+    $style = Security::enum($_GET['style'] ?? 'light', ['light', 'dark'], 'light');
+    $site  = $id > 0 ? (new SiteModel())->getSite($id) : null;
+    if (!$site || ($site['status'] ?? '') !== 'published') {
+        http_response_code(404);
+        header('Content-Type: image/svg+xml; charset=utf-8');
+        header('Cache-Control: public, max-age=300');
+        echo '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+        exit;
+    }
+
+    // SVG 里没法测量文字，按 13px 字号估宽并宁宽勿窄：中日韩字符和全角标点按全宽 13px，
+    // ✓ 等其他非 ASCII 符号 10px，ASCII 按 8px（等宽粗体数字约 7.8px，比例字体里 W/M 更宽）
+    $textWidth = function (string $s, int $ascii): int {
+        $w = 0;
+        foreach (preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) as $ch) {
+            if (strlen($ch) === 1) {
+                $w += $ascii;
+            } elseif (preg_match('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/u', $ch)) {
+                $w += 13;
+            } else {
+                $w += 10;
+            }
+        }
+        return $w;
+    };
+    // 站名按显示宽度截断（约 12 个汉字或 19 个字母），否则长站名会把徽章撑得过宽
+    $siteName = (string)(setting('site_name') ?: '懒人导航');
+    if ($textWidth($siteName, 8) > 156) {
+        $cut = '';
+        foreach (preg_split('//u', $siteName, -1, PREG_SPLIT_NO_EMPTY) as $ch) {
+            if ($textWidth($cut . $ch, 8) > 146) break;
+            $cut .= $ch;
+        }
+        $siteName = rtrim($cut) . '…';
+    }
+    $left  = '✓ ' . $siteName . '已收录';
+    $right = sprintf('No.%06d', $id);
+    $pad = 12;
+    $lw = $textWidth($left, 8) + $pad * 2;
+    $rw = $textWidth($right, 8) + $pad * 2;
+    $w  = $lw + $rw;
+    $c = $style === 'dark'
+        ? ['l' => '#1f2937', 'r' => '#0b7a6e', 'lt' => '#f9fafb', 'rt' => '#ffffff', 's' => 'rgba(255,255,255,.18)']
+        : ['l' => '#0b7a6e', 'r' => '#f3f4f6', 'lt' => '#ffffff', 'rt' => '#111827', 's' => '#0b7a6e'];
+    $e = function (string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_XML1, 'UTF-8'); };
+
+    // 内容只随站点名与发布状态变化，ETag 让嵌入方的浏览器走 304
+    $etag = '"' . md5('v3' . $left . $right . $style) . '"';
+    header('Content-Type: image/svg+xml; charset=utf-8');
+    header('Cache-Control: public, max-age=86400');
+    header('ETag: ' . $etag);
+    header('X-Content-Type-Options: nosniff');
+    if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        http_response_code(304);
+        exit;
+    }
+
+    echo '<svg xmlns="http://www.w3.org/2000/svg" width="' . $w . '" height="28" role="img" aria-label="' . $e($left . ' ' . $right) . '">'
+        . '<title>' . $e($left . ' ' . $right) . '</title>'
+        . '<clipPath id="r"><rect width="' . $w . '" height="28" rx="6"/></clipPath>'
+        . '<g clip-path="url(#r)"><rect width="' . $lw . '" height="28" fill="' . $c['l'] . '"/>'
+        . '<rect x="' . $lw . '" width="' . $rw . '" height="28" fill="' . $c['r'] . '"/></g>'
+        // 描边：浅色版右半段是浅灰底，挂在白色页脚上会和背景融成一片，看起来像缺了一截
+        . '<rect x="0.5" y="0.5" width="' . ($w - 1) . '" height="27" rx="5.5" fill="none" stroke="' . $c['s'] . '"/>'
+        . '<g font-family="-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif" font-size="13" text-anchor="middle">'
+        . '<text x="' . ($lw / 2) . '" y="18.5" fill="' . $c['lt'] . '">' . $e($left) . '</text>'
+        . '<text x="' . ($lw + $rw / 2) . '" y="18.5" fill="' . $c['rt'] . '" font-family="Consolas,Menlo,monospace" font-weight="600">' . $e($right) . '</text>'
+        . '</g></svg>';
+    exit;
+}
+
+/**
  * POST /api/rate - 提交站点评分（1-5星）
  */
 function api_rate(): void
@@ -708,19 +803,26 @@ function api_rate(): void
         $input = $_POST;
     }
 
-    $siteId = (int)($input['site_id'] ?? 0);
+    // 主题的 site.js 发的是 id，并按 Route::api 的 {code,msg,data} 格式读结果；两种参数名和两种响应字段都给
+    $siteId = (int)($input['site_id'] ?? $input['id'] ?? 0);
     $rating = (int)($input['rating'] ?? 0);
     $ip     = Security::getClientIP();
 
     if ($siteId <= 0) {
-        Security::jsonOutput(['success' => false, 'message' => '站点ID不能为空'], 400);
+        Security::jsonOutput(['success' => false, 'code' => 1, 'message' => '站点ID不能为空', 'msg' => '站点ID不能为空'], 400);
     }
     if ($rating < 1 || $rating > 5) {
-        Security::jsonOutput(['success' => false, 'message' => '评分需在 1~5 星之间'], 400);
+        Security::jsonOutput(['success' => false, 'code' => 1, 'message' => '评分需在 1~5 星之间', 'msg' => '评分需在 1~5 星之间'], 400);
     }
 
     $siteModel = new SiteModel();
     $result = $siteModel->submitRating($siteId, $rating, $ip);
+    $result['code'] = empty($result['success']) ? 1 : 0;
+    $result['msg']  = $result['message'] ?? '';
+    if (!empty($result['success'])) {
+        $stats = $siteModel->getRatingStats($siteId);
+        $result['data'] = ['avg_rating' => $stats['avg'] ?? 0, 'total_ratings' => $stats['count'] ?? 0];
+    }
     Security::jsonOutput($result);
 }
 
@@ -813,7 +915,6 @@ function fetchLocalTDK(string $url): array
                 $html = curl_exec($ch);
                 $curlErr = curl_errno($ch);
                 $curlErrMsg = curl_error($ch);
-                curl_close($ch);
                 
                 if (!$html && $curlErr) {
                     $lastError = "curl:{$curlErr} {$curlErrMsg}";
@@ -929,7 +1030,6 @@ function fetchMetaData(string $url): array
             ],
         ]);
         $rankResponse = curl_exec($ch);
-        curl_close($ch);
     } elseif (function_exists('file_get_contents')) {
         $ctx = stream_context_create([
             'http' => [
@@ -1033,14 +1133,13 @@ function api_open_sites(): void
     $offset = ($page - 1) * $limit;
 
     // 排序映射
-    $orderBy = match ($sort) {
+    $orderBy = [
         'views'     => 's.views DESC, s.created_at DESC',
         'clicks'    => 's.clicks DESC, s.created_at DESC',
         'br'        => '(COALESCE(s.br_pc, 0) + COALESCE(s.br_mobile, 0)) DESC, s.created_at DESC',
         'name'      => 's.name ASC',
         'newest'    => 's.created_at DESC',
-        default     => 's.created_at DESC',
-    };
+    ][$sort] ?? 's.created_at DESC';
 
     $where = "WHERE s.status = 'published'";
     $params = [];
@@ -1144,14 +1243,13 @@ function api_open_rank(): void
     $siteModel = new SiteModel();
     $tbl = Database::table('sites');
 
-    $orderBy = match ($type) {
+    $orderBy = [
         'views'     => 'views DESC',
         'clicks'    => 'clicks DESC',
         'br_pc'     => 'br_pc DESC, br_mobile DESC',
         'br_mobile' => 'br_mobile DESC, br_pc DESC',
         'newest'    => 'created_at DESC',
-        default     => 'views DESC',
-    };
+    ][$type] ?? 'views DESC';
 
     $sql = "SELECT s.*, c.slug as category_slug
             FROM {$tbl} s
@@ -1712,6 +1810,7 @@ function api_open_submit(): void
         'description' => $desc,
         'tags'        => $tags,
         'status'      => $status,
+        'source'      => 'api',
         'submit_ip'   => Security::getClientIP(),
         'submit_email'=> $email,
         'br_pc'       => $brs['br_pc'],

@@ -63,7 +63,7 @@ class Updater
             $url = $server . '/check.php?version=' . urlencode(self::currentVersion());
         }
 
-        $response = self::httpGet($url, 10);
+        $response = self::httpGet($url, 5);
         if ($response === false) {
             return ['error' => '连接更新服务器失败，请检查网络'];
         }
@@ -125,7 +125,6 @@ class Updater
         $success = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = curl_error($ch);
-        curl_close($ch);
         fclose($fp);
 
         if (!$success || $httpCode !== 200) {
@@ -149,8 +148,8 @@ class Updater
     }
 
     /**
-     * 创建完整备份（文件 + 数据库）
-     * 无 ZipArchive 时降级为目录复制
+     * 创建程序文件备份和数据库备份
+     * 文件备份排除 data/（运行日志、缓存、历史备份等站点运行数据），无 ZipArchive 时降级为目录复制
      * @return string|false 备份目录名或 false
      */
     public static function backup()
@@ -161,9 +160,9 @@ class Updater
             return false;
         }
 
-        // 1. 备份核心文件（排除 install/）
+        // 1. 备份程序文件（排除 install.lock、运行数据 data/ 等）
         $source = __DIR__ . '/..';
-        $exclude = ['install.lock', '.git', '.dumate', '.env', '.user.ini'];
+        $exclude = ['data', 'install.lock', '.git', '.dumate', '.env', '.user.ini'];
         
         if (self::hasZipExtension()) {
             $fileBackup = $backupDir . '/files.zip';
@@ -379,7 +378,7 @@ class Updater
         // 1. 回滚文件
         $fileBackup = $backupDir . '/' . ($info['files'] ?? 'files.zip');
         if (file_exists($fileBackup)) {
-            $exclude = ['config.php', 'install.lock', '.user.ini', '.htaccess'];
+            $exclude = ['data', 'config.php', 'install.lock', '.user.ini', '.htaccess'];
             
             if (is_dir($fileBackup)) {
                 // 降级：目录格式备份
@@ -502,7 +501,6 @@ class Updater
             curl_setopt($ch, CURLOPT_HTTPHEADER, ['X-Site-Url: ' . $siteUrl]);
             $result = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
             if ($httpCode === 200 && $result !== false) {
                 return $result;
             }
@@ -680,9 +678,11 @@ class Updater
             if ($sql === false) {
                 return false;
             }
-            // 分割多条语句执行
+            // backupDatabase() 每条语句都以行尾的 ; 结束，字段值里的换行已被 PDO::quote 转义，
+            // 所以按「; + 换行」切分不会切开字段值；直接按 ; 切会把含 ; 的内容（HTML、CSS）切碎，
+            // 导致 DROP TABLE 之后重建失败、数据丢失
             $pdo->exec("SET FOREIGN_KEY_CHECKS=0");
-            $statements = array_filter(array_map('trim', explode(';', $sql)));
+            $statements = array_filter(array_map('trim', preg_split('/;[ \t]*\r?\n/', $sql)));
             foreach ($statements as $stmt) {
                 if (empty($stmt) || strpos($stmt, '--') === 0) {
                     continue;
@@ -726,6 +726,13 @@ class Updater
             if (empty($path) || empty($stream)) {
                 continue;
             }
+            $path = AppCenter::clean_zip_name($path);
+            if ($path === null) {
+                return ['success' => false, 'message' => '.zba 包含非法路径，已拒绝安装'];
+            }
+            if ($path === false) {
+                continue;
+            }
             $target = $outputDir . '/' . $path;
             $dir = dirname($target);
             if (!is_dir($dir)) {
@@ -737,6 +744,24 @@ class Updater
         return ['success' => true];
     }
 
+    /** 写入临时文件后原子替换，避免旧文件本身不可写导致更新失败。 */
+    private static function replaceUpdateFile(string $source, string $target, string $relPath): array
+    {
+        $parent = dirname($target);
+        if (!is_dir($parent) || !is_writable($parent)) {
+            return ['success' => false, 'message' => '文件写入失败: ' . $relPath . '（目标目录不可写，请将目录属主设为 www，权限设为 755）'];
+        }
+        $temp = @tempnam($parent, '.update-');
+        if ($temp !== false) {
+            if (@copy($source, $temp)) {
+                @chmod($temp, 0644);
+                if (@rename($temp, $target)) return ['success' => true];
+            }
+            @unlink($temp);
+        }
+        if (@copy($source, $target)) return ['success' => true];
+        return ['success' => false, 'message' => '文件写入失败: ' . $relPath . '（请检查文件所属用户、目标目录权限及磁盘空间）'];
+    }
     private static function copyUpdateFiles(string $src, string $dst, string $sub, array $exclude): array
     {
         $items = scandir($src . ($sub ? '/' . $sub : ''));
@@ -774,8 +799,9 @@ class Updater
                     }
                     copy($dstPath, $bakDir . '/' . str_replace('/', '__', $relPath) . '.' . time());
                 }
-                if (!copy($srcPath, $dstPath)) {
-                    return ['success' => false, 'message' => '文件写入失败: ' . $relPath];
+                $writeResult = self::replaceUpdateFile($srcPath, $dstPath, $relPath);
+                if (!$writeResult['success']) {
+                    return $writeResult;
                 }
             }
         }

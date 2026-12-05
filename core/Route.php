@@ -80,6 +80,10 @@ class Route
                 }
 
                 $result = $siteModel->submitRating($id, $rating, $ip);
+                if (empty($result['success'])) {
+                    echo json_encode(['code' => 1, 'msg' => $result['message'] ?? '评分失败'], JSON_UNESCAPED_UNICODE);
+                    return;
+                }
                 $stats = $siteModel->getRatingStats($id);
                 echo json_encode([
                     'code' => 0,
@@ -126,7 +130,7 @@ class Route
         $seoDesc     = $settings['seo_description'] ?? '';
         $seoKeywords = $settings['seo_keywords'] ?? '';
         if (empty($seoTitle)) {
-            $seoTitle = ($settings['site_name'] ?? '') . ' - ' . ($settings['site_slogan'] ?? '');
+            $seoTitle = implode(' - ', array_filter([$settings['site_name'] ?? '', $settings['site_slogan'] ?? ''], 'strlen'));
         }
         if (empty($seoDesc)) {
             $catNames = array_column($activeCats, 'name');
@@ -147,12 +151,26 @@ class Route
             );
         }
 
+        // 日/周/月榜按近期点入排；名次变化和 7 日点入折线供主题按需使用
+        $periodRanking = [
+            'day'   => $siteModel->getPeriodRanking(1, 10),
+            'week'  => $siteModel->getPeriodRanking(7, 10),
+            'month' => $siteModel->getPeriodRanking(30, 10),
+        ];
+        $rankChanges = $siteModel->getRankChanges(array_merge($ranking, $periodRanking));
+        $sparkIds = array_column($currentSites, 'id');
+        foreach (array_merge([$featuredSites], array_values($ranking), array_values($periodRanking)) as $rows) {
+            $sparkIds = array_merge($sparkIds, array_column((array)$rows, 'id'));
+        }
+        $sparks = $siteModel->getDailyViewsBatch(array_unique($sparkIds), 7);
+
         // 首页只展示数据，浏览量由用户点击进入详情页时统计
         $data = compact(
             'categories', 'activeCats', 'featuredSites',
             'seoTitle', 'seoDesc', 'seoKeywords',
             'siteStats', 'showWeight', 'perCategory',
-            'currentCat', 'currentSites', 'settings', 'ranking'
+            'currentCat', 'currentSites', 'settings', 'ranking',
+            'periodRanking', 'rankChanges', 'sparks'
         );
         Theme::render('index', $data);
     }
@@ -161,7 +179,7 @@ class Route
     private static function category(array $route): void
     {
         $slug    = $route['slug'] ?? '';
-        $page    = $route['cpage'] ?? 1;
+        $page    = max(1, (int)($route['cpage'] ?? 1));
         $sort    = $route['sort'] ?? 'newest';
 
         $catModel  = new CategoryModel();
@@ -183,6 +201,7 @@ class Route
 
         $showWeight  = (int)($settings['show_weight'] ?? '1');
         $categories  = $catModel->getSidebarCategories();
+        $sparks      = $siteModel->getDailyViewsBatch(array_column($sites, 'id'), 7);
 
         // TDK：优先用分类设置的SEO字段
         $siteName    = $settings['site_name'] ?? '';
@@ -194,7 +213,7 @@ class Route
             'category', 'sites', 'slug', 'page', 'sort',
             'total', 'totalPages', 'perPage',
             'seoTitle', 'seoDesc', 'seoKeywords',
-            'showWeight', 'categories', 'settings'
+            'showWeight', 'categories', 'settings', 'sparks'
         );
         Theme::render('category', $data);
     }
@@ -213,6 +232,11 @@ class Route
         }
 
         $siteModel->incrementViews((int)$id);
+
+        // 当前是站点详情页（收录证书/友链的落地页）：告诉插件被访问的是哪个站，
+        // 点徽章进来的访客记到这个站头上，首页「自动收录」按最近来访排第一
+        $GLOBALS['navSiteId'] = (int)$id;
+
 
         $catModel   = new CategoryModel();
         $category   = $catModel->getById((int)$site['category_id']);
@@ -244,7 +268,7 @@ class Route
     private static function search(array $route): void
     {
         $keyword = $route['q'] ?? '';
-        $page    = $route['cpage'] ?? 1;
+        $page    = max(1, (int)($route['cpage'] ?? 1));
 
         $siteModel = new SiteModel();
         $catModel  = new CategoryModel();
@@ -267,7 +291,10 @@ class Route
         $seoDesc     = $keyword ? '搜索 "' . $keyword . '" 的结果' : '搜索站点';
         $seoKeywords = $keyword;
 
-        $data = compact('keyword', 'sites', 'page', 'total', 'totalPages', 'perPage', 'categories', 'settings', 'seoTitle', 'seoDesc', 'seoKeywords');
+        $siteStats  = $siteModel->getStats();
+        $showWeight = (int)($settings['show_weight'] ?? '1');
+
+        $data = compact('keyword', 'sites', 'page', 'total', 'totalPages', 'perPage', 'categories', 'settings', 'seoTitle', 'seoDesc', 'seoKeywords', 'siteStats', 'showWeight');
         Theme::render('search', $data);
     }
 
@@ -280,6 +307,10 @@ class Route
         $siteStats = $siteModel->getStats();
         $settingsModel = new SettingsModel();
         $settings   = $settingsModel->loadAll();
+        // 友链代码里要写本站地址；后台没填 site_url 时主题拿到的是空串，生成 href=""
+        if (trim((string)($settings['site_url'] ?? '')) === '') {
+            $settings['site_url'] = getSiteUrl('/');
+        }
 
         // 提交开关 / 审核开关：核心设置项（enable_submit、need_review）
         $enable     = setting('enable_submit', '1') === '1';

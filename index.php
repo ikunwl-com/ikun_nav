@@ -16,8 +16,18 @@ if (php_sapi_name() === 'cli-server') {
     
     $filePath = __DIR__ . $requestUri;
     
+    // api/ 下真实存在的独立脚本（提交页调用的 tdk.php / rank.php）直接执行，与 api/.htaccess 放行的范围一致
+    if (in_array($requestUri, ['/api/tdk.php', '/api/rank.php'], true)) {
+        require __DIR__ . $requestUri;
+        exit;
+    }
     // API 请求直接转发到 api/index.php
     if (strpos($requestUri, '/api/') === 0) {
+        // 等同 api/.htaccess 的 /api/{endpoint} 重写，否则 /api/rate 这类路径在内置服务器下一律 404
+        $apiPath = trim(substr($requestUri, 5), '/');
+        if (!isset($_GET['endpoint']) && preg_match('#^[a-z0-9\-/]+$#', $apiPath)) {
+            $_GET['endpoint'] = $apiPath;
+        }
         require __DIR__ . '/api/index.php';
         exit;
     }
@@ -29,7 +39,7 @@ if (php_sapi_name() === 'cli-server') {
         // 交给后面的 Route::dispatch() 处理
     } elseif ($requestUri !== '/' && is_file($filePath) && !preg_match('/\.(php)$/i', $requestUri)) {
         return false;
-    } elseif ($requestUri !== '/' && is_file($filePath) && preg_match('/\.(php)$/i', $requestUri)) {
+    } elseif ($requestUri !== '/' && is_file($filePath) && preg_match('/\.(php)$/i', $requestUri) && realpath($filePath) !== __FILE__) {
         // .php 文件直接由服务器处理（如 /admin/login.php）
         return false;
     }

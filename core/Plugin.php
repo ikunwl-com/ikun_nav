@@ -532,7 +532,7 @@ class Plugin
             $declaredKeys = array_keys($schema['config']);
 
             // LIKE 匹配 plugin_{name}_ 前缀的所有 key
-            $pattern = 'plugin_' . $name . '_%';
+            $pattern = 'plugin_' . addcslashes($name, '\\_%') . '\\_%';
             $rows = Database::query(
                 "SELECT setting_key FROM {$settingsTbl} WHERE setting_key LIKE ?",
                 [$pattern]

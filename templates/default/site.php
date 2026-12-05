@@ -3,7 +3,7 @@
  * 站点详情页模板
  * 变量由 Route.php 通过 Theme::render() 的 extract() 展开后直接可用
  */
-$chartJs = '<script src="/templates/default/js/chart.min.js"></script>';
+$chartJs = '<script src="' . Theme::asset('js/chart.min.js') . '"></script>';
 ?>
 <?php include __DIR__ . '/header.php'; ?>
 

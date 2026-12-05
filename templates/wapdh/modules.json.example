@@ -1,0 +1,18 @@
+[
+  {
+    "ident": "wapdh_notice",
+    "name": "站内公告",
+    "type": "html",
+    "sort_order": 1,
+    "status": 1,
+    "config": { "html": "<p>纯文字导航，只收认真做的站。投稿请点顶栏「投稿」。</p>" }
+  },
+  {
+    "ident": "wapdh_friend_links",
+    "name": "友情链接",
+    "type": "friendlink",
+    "sort_order": 2,
+    "status": 1,
+    "config": { "limit": 30 }
+  }
+]

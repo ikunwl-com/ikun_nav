@@ -462,7 +462,7 @@ class AppCenter
     $items  = [];
     $dropped = 0;
     foreach ($data['items'] as $raw) {
-        $item = self::normalize_item($raw);
+        $item = is_array($raw) ? self::normalize_item($raw) : null;
         if ($item !== null) {
             $items[] = $item;
         } else {
@@ -748,7 +748,6 @@ class AppCenter
         $result  = curl_exec($ch);
         $code    = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $errCurl = (string)curl_error($ch);
-        curl_close($ch);
         if ($code === 200 && $result !== false) {
             if (strlen((string)$result) <= 6 * 1024 * 1024) {
                 return ['ok' => true, 'body' => (string)$result, 'err' => '', 'code' => 200];
@@ -854,7 +853,6 @@ class AppCenter
     $httpCode     = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $effectiveUrl = (string)curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
     $curlErr      = curl_error($ch);
-    curl_close($ch);
     fclose($fp);
 
     if (!$success || $httpCode !== 200) {

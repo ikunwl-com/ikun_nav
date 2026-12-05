@@ -6,7 +6,8 @@
  *   1. 插件配置页  /admin/plugin.php?p=X   →  embed.php?p=X
  *   2. 主题设置页  /admin/theme.php?name=X →  embed.php?name=X
  *   3. 扩展设置聚合页（插件经 admin_settings_tabs 钩子注入）→ embed.php?settings=1
- * 它们依赖原 admin 设计系统（admin.css + tabler-icons），表单 POST 后 redirect() 到写死的 /admin/...。
+ * 它们依赖旧式后台样式（.card/.btn/.data-table 等），由 assets/admin/css/embed.css
+ * 以皮肤令牌整体重绘为当前绿色设计系统，表单 POST 后 redirect() 到写死的 /admin/...。
  *
  * 与旧版差异（本次改造）：
  *   - 不再作为 iframe 内容被嵌；侧栏「扩展功能」直接整页跳转到本页。
@@ -163,9 +164,11 @@ if ($settingsMode && $embedError === '') {
 // 正文输出缓冲 + 自链接改写
 ob_start();
 
-$cssVer    = @filemtime(__DIR__ . '/../assets/css/admin.css');
-$embedCssV = @filemtime(__DIR__ . '/css/embed.css');
-$appCssV   = @filemtime(__DIR__ . '/css/app.css');
+// 静态资源位于后台目录的同级 assets/，兼容子目录部署（如 /project/admin）。
+$assetBase = rtrim(str_replace('\\', '/', dirname(PEAR_BASE)), '/') . '/assets';
+$cssVer    = @filemtime(__DIR__ . '/../assets/admin/css/app.css');
+$embedCssV = @filemtime(__DIR__ . '/../assets/admin/css/embed.css');
+$appJsV    = @filemtime(__DIR__ . '/../assets/admin/js/app.js');
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -174,10 +177,9 @@ $appCssV   = @filemtime(__DIR__ . '/css/app.css');
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title><?= Security::e($pageTitle ?: '配置') ?> - <?= Security::e($siteName) ?></title>
-<link rel="stylesheet" href="/assets/css/tabler-icons.css">
-<link rel="stylesheet" href="/assets/css/admin.css?v=<?= (int)$cssVer ?>">
-<link rel="stylesheet" href="<?= PEAR_BASE ?>/css/app.css?v=<?= (int)$appCssV ?>">
-<link rel="stylesheet" href="<?= PEAR_BASE ?>/css/embed.css?v=<?= (int)$embedCssV ?>">
+<link rel="stylesheet" href="<?= $assetBase ?>/css/tabler-icons.css">
+<link rel="stylesheet" href="<?= $assetBase ?>/admin/css/app.css?v=<?= (int)$cssVer ?>">
+<link rel="stylesheet" href="<?= $assetBase ?>/admin/css/embed.css?v=<?= (int)$embedCssV ?>">
 </head>
 <body>
 <div class="n-shell">
@@ -258,7 +260,7 @@ window.NAV_CFG = {
     siteName: <?= json_encode($siteName) ?>
 };
 </script>
-<script src="<?= PEAR_BASE ?>/js/app.js?v=<?php $c=__DIR__.'/js/app.js'; echo @filemtime($c) ?: time(); ?>"></script>
+<script src="<?= $assetBase ?>/admin/js/app.js?v=<?= (int)$appJsV ?>"></script>
 <script>
 (function () {
     // 统一外壳交互：抽屉、退出登录（与 index.php 行为一致）

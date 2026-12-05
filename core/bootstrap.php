@@ -5,7 +5,7 @@
 
 // 程序版本（用于在线更新检测）
 if (!defined('APP_VERSION')) {
-    define('APP_VERSION', '1.0.0');
+    define('APP_VERSION', '1.6.1002');
 }
 
 // 编码
@@ -93,6 +93,15 @@ if (!defined('APP_DEBUG')) {
 if (APP_DEBUG) {
     error_reporting(E_ALL);
     ini_set('display_errors', '1');
+    // 弃用提示（如 PHP 8.5 起 curl_close()/imagedestroy()）只记日志，不吐到页面上：
+    // 这类提示不影响功能，但会污染 HTML 与接口 JSON，导致前端解析失败。
+    set_error_handler(function ($errno, $errstr, $errfile, $errline) {
+        if ($errno === E_DEPRECATED || $errno === E_USER_DEPRECATED) {
+            error_log("Deprecated: $errstr in $errfile:$errline");
+            return true;
+        }
+        return false; // 其余错误仍交回 PHP 内置处理器，按 display_errors 输出
+    });
 } else {
     error_reporting(0);
     ini_set('display_errors', '0');

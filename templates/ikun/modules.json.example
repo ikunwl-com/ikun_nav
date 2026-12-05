@@ -1,0 +1,47 @@
+[
+  {
+    "ident": "hot_sites",
+    "name": "最热收录",
+    "type": "hot_sites",
+    "sort_order": 1,
+    "status": 1,
+    "config": { "limit": 10 }
+  },
+  {
+    "ident": "latest_sites",
+    "name": "最新收录",
+    "type": "latest_sites",
+    "sort_order": 2,
+    "status": 1,
+    "config": { "limit": 10 }
+  },
+  {
+    "ident": "site_notice",
+    "name": "站内公告",
+    "type": "html",
+    "sort_order": 3,
+    "status": 1,
+    "config": { "html": "<p>欢迎来到本站，投稿请点击右下角「提交网站」。</p>" }
+  },
+  {
+    "ident": "friend_links",
+    "name": "友情链接",
+    "type": "friendlink",
+    "sort_order": 4,
+    "status": 1,
+    "config": { "limit": 30 }
+  },
+  {
+    "ident": "main_nav",
+    "name": "",
+    "type": "nav",
+    "sort_order": 5,
+    "status": 1,
+    "config": {
+      "links": [
+        { "name": "首页", "url": "/" },
+        { "name": "提交网站", "url": "/submit/" }
+      ]
+    }
+  }
+]

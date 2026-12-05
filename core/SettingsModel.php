@@ -75,6 +75,11 @@ class SettingsModel
             }
         }
 
+        // 旧安装向导把 site_name 写成了空串，空站名会让全站标题只剩「 - 」
+        if (isset($settings['site_name']) && trim($settings['site_name']) === '') {
+            unset($settings['site_name']);
+        }
+
         self::$cache = array_merge($defaults, $settings);
         return self::$cache;
     }

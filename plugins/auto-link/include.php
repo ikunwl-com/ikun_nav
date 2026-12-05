@@ -40,6 +40,13 @@ Plugin::registerHook('after_footer', function () {
     if (Plugin::config('auto-link', 'enable', '0') !== '1') {
         return;
     }
+    // 站点详情页 = 收录证书落地页：访客点徽章/友链进来，这次访问记到被访问的站头上，
+    // 不再按“来路”去收录挂徽章的第三方站——否则首页抢到第一位的会是来路域名而不是这个站
+    $pageSiteId = (int)($GLOBALS['navSiteId'] ?? 0);
+    if ($pageSiteId > 0) {
+        (new AutoLinkModel())->recordPageVisit($pageSiteId);
+        return;
+    }
     ?>
 <!-- 友链自动收录插件：异步检测 Referer，不影响页面加载 -->
 <script>

@@ -131,6 +131,7 @@ switch ($action) {
             'description' => $description,
             'tags'        => json_encode($tags, JSON_UNESCAPED_UNICODE),
             'status'      => $status,
+            'source'      => 'admin',
             'is_featured' => $featured,
             'br_pc'       => $brPc,
             'br_mobile'   => $brMobile,

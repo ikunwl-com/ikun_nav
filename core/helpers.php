@@ -3,6 +3,12 @@
  * 懒人导航 - 前台通用辅助函数
  */
 
+// 站点标题的主/副标题分隔符。空格只在挨着中文等非 ASCII 字符时才算，连字符两侧必须有空格，
+// 否则 "Stack Overflow"、"Wi-Fi Map" 这类英文站名会被拆成半个单词
+const TITLE_SEPARATOR_RE = '/\s+[\-ー–—]+\s+|\s*[|｜,，、]+\s*|(?<=[^\x00-\x7F])\s+|\s+(?=[^\x00-\x7F])/u';
+// 标题首尾的空白和分隔符（如 "- 某导航"）
+const TITLE_EDGE_RE = '/^[\s\-ー–—|｜,，、]+|[\s\-ー–—|｜,，、]+$/u';
+
 /**
  * 获取数据库连接
  */
@@ -103,22 +109,151 @@ if (!function_exists('adminUrl')) {
 
 /**
  * 获取站点URL（用于外部链接）
+ *
+ * 基准地址统一走 getSiteBaseUrl()，详见该函数的取值说明。
  */
 function getSiteUrl(string $path = ''): string {
-    $base = defined('SITE_URL') ? rtrim(SITE_URL, '/') : getCurrentSiteUrl();
-    return $path ? $base . '/' . ltrim($path, '/') : $base;
+    $base = getSiteBaseUrl();
+    return $path !== '' ? $base . '/' . ltrim($path, '/') : $base;
 }
 
 /**
- * 获取当前站点URL
+ * 站点基准地址（不含末尾斜杠）
+ *
+ * 历史写法是直接读 config.php 里的 SITE_URL，由此带来两个问题：
+ *   1. 后台「基本设置 → 站点 URL」填写后不生效（值只写进库，没人读）；
+ *   2. config.php 残留着安装时的 127.0.0.1，线上页面、虫洞嵌入代码、sitemap
+ *      会整片变成回环地址，站长拷走的代码直接不可用。
+ * 现在按「后台设置 → config 常量 → 当前请求」依次取第一个非本地地址；
+ * 全是本地地址（本地开发 / 局域网）时才用当前请求地址，最后才退回第一个候选。
+ */
+function getSiteBaseUrl(): string {
+    static $resolved = null;
+    if ($resolved !== null) {
+        return $resolved;
+    }
+
+    $candidates = [];
+
+    // 1) 后台基本设置里手填的站点 URL：站长显式配置，优先级最高
+    if (function_exists('setting') && class_exists('SettingsModel')) {
+        try {
+            $candidates[] = (string)setting('site_url', '');
+        } catch (Throwable $e) {
+            // 未安装 / 数据库不可用：忽略这一项，走后面的兜底
+        }
+    }
+
+    // 2) config.php 的 SITE_URL（安装时写入）
+    if (defined('SITE_URL')) {
+        $candidates[] = (string)SITE_URL;
+    }
+
+    // 3) 当前请求推导。不能复用 getCurrentSiteUrl()，那个函数会先返回 SITE_URL，
+    //    永远拿不到真实请求域名，回环地址也就没法被兜底替换。
+    $requestUrl = normalizeSiteBaseUrl(getRequestSiteUrl());
+
+    $normalized = [];
+    foreach ($candidates as $candidate) {
+        $url = normalizeSiteBaseUrl($candidate);
+        if ($url !== '') {
+            $normalized[] = $url;
+        }
+    }
+    if ($requestUrl !== '') {
+        $normalized[] = $requestUrl;
+    }
+
+    // 优先取非本地地址，避免线上页面里出现 127.0.0.1 / localhost
+    foreach ($normalized as $url) {
+        if (!isLocalSiteHost($url)) {
+            return $resolved = $url;
+        }
+    }
+
+    // 全是本地地址（本地开发 / 局域网访问）：用浏览器实际访问的那个地址最不容易出错
+    if ($requestUrl !== '') {
+        return $resolved = $requestUrl;
+    }
+
+    return $resolved = ($normalized[0] ?? 'http://localhost');
+}
+
+/**
+ * 规范化基准地址：补协议、去末尾斜杠，非法值返回空串
+ */
+function normalizeSiteBaseUrl(string $url): string {
+    $url = trim($url);
+    if ($url === '') {
+        return '';
+    }
+    if (strpos($url, '//') === 0) {
+        $url = 'https:' . $url;                 // 协议相对写法 //example.com
+    } elseif (!preg_match('#^https?://#i', $url)) {
+        $url = 'https://' . ltrim($url, '/');   // 只填了域名
+    }
+    $url = rtrim($url, '/');
+    $host = parse_url($url, PHP_URL_HOST);
+    if (!is_string($host) || $host === '') {
+        return '';
+    }
+    return $url;
+}
+
+/**
+ * 判断基准地址是否指向本机（回环 / 私有网段 / 保留地址）
+ */
+function isLocalSiteHost(string $url): bool {
+    $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+    if ($host === '') {
+        return true;
+    }
+    if ($host === 'localhost' || $host === '::1' || $host === '[::1]' || substr($host, -6) === '.local') {
+        return true;
+    }
+    if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        // 私有/保留地址合不进来时返回 false，取反即「是本地地址」
+        return !filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+    }
+    return false;
+}
+
+/**
+ * 从当前请求推导站点 URL（不读 SITE_URL，纯看请求头）
+ */
+function getRequestSiteUrl(): string {
+    $https = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off');
+    $host  = (string)($_SERVER['HTTP_HOST'] ?? '');
+
+    // 反代 / CDN 后面：TLS 常在 Nginx 终止，$_SERVER['HTTPS'] 为空
+    if (defined('TRUST_PROXY') && TRUST_PROXY) {
+        $proto = strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
+        if ($proto === 'https') {
+            $https = true;
+        } elseif ($proto === 'http') {
+            $https = false;
+        }
+        $forwardedHost = (string)($_SERVER['HTTP_X_FORWARDED_HOST'] ?? '');
+        if ($forwardedHost !== '') {
+            $host = trim(explode(',', $forwardedHost)[0]);
+        }
+    }
+
+    if ($host === '') {
+        return '';
+    }
+    return ($https ? 'https' : 'http') . '://' . $host;
+}
+
+/**
+ * 获取当前站点URL（保留旧语义：优先 SITE_URL 常量）
+ * 注意：需要「真实可访问地址」时应使用 getSiteUrl()
  */
 function getCurrentSiteUrl(): string {
     if (defined('SITE_URL')) {
         return rtrim(SITE_URL, '/');
     }
-    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-    return $protocol . '://' . $host;
+    return getRequestSiteUrl() ?: 'http://localhost';
 }
 
 /**
@@ -358,7 +493,7 @@ function getMaxBr(array $site): int {
 /**
  * 拆分站点标题为主标题 + 副标题（全站统一的标题策略）
  * 规则：
- *  - 按常见分隔符（空格、-、ー、|、｜、,、，、、）拆成前后两段；
+ *  - 按常见分隔符（见 TITLE_SEPARATOR_RE：中文旁的空格、两侧带空格的 -、|、｜、,、，、、）拆成前后两段；
  *  - 有分隔符：较短的一段作为主标题(name)，较长的一段作为副标题(subtitle)，
  *    同时兼容 "主标题 - 副标题" 与 "副标题 - 主标题" 两种写法；
  *  - 无分隔符（或拆分后只有一段有效内容，如 "- XX导航"）：整段作为主标题，副标题为空；
@@ -368,12 +503,12 @@ function getMaxBr(array $site): int {
  */
 function splitSiteTitle(string $rawTitle, int $nameMax = 100, int $subMax = 200): array
 {
-    $title = trim($rawTitle);
+    $title = preg_replace(TITLE_EDGE_RE, '', $rawTitle);
     if ($title === '') {
         return ['name' => '', 'subtitle' => ''];
     }
 
-    $parts = preg_split('/[\s\-ー|｜,，、]+/u', $title, 2);
+    $parts = preg_split(TITLE_SEPARATOR_RE, $title, 2);
     if (count($parts) < 2) {
         return ['name' => mb_substr($title, 0, $nameMax), 'subtitle' => ''];
     }
@@ -406,15 +541,15 @@ function splitSiteTitle(string $rawTitle, int $nameMax = 100, int $subMax = 200)
  * @return string 提取后的主标题，最多 6 个中文字符
  */
 function extractMainTitle(string $title): string {
-    $title = trim($title);
+    $title = preg_replace(TITLE_EDGE_RE, '', $title);
     if (empty($title)) {
         return '';
     }
     // 按常见分隔符分割为最多 2 部分
-    $parts = preg_split('/[\s\-ー|｜,，、]+/u', $title, 2);
+    $parts = preg_split(TITLE_SEPARATOR_RE, $title, 2);
     if (count($parts) < 2) {
-        // 无分隔符，直接截取前 6 个字符
-        return mb_substr($title, 0, 6);
+        // 无分隔符：6 字上限是按中文定的，纯英文站名截 6 个字母会变成 "Exampl"
+        return preg_match('/[^\x00-\x7F]/', $title) ? mb_substr($title, 0, 6) : mb_substr($title, 0, 30);
     }
     $part1 = trim($parts[0]);
     $part2 = trim($parts[1] ?? '');

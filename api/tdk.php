@@ -24,6 +24,18 @@ if ($origin && $host) {
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
 
+// 只给本站提交页用：关闭收录时不提供，且必须带提交页的 CSRF token，防止被当作公开抓取代理
+if (setting('enable_submit', '1') !== '1') {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => '站点未开放提交收录'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (!Security::verifyCSRFToken($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $_POST['csrf_token'] ?? '')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'CSRF 校验失败，请刷新页面后重试'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 $ip = Security::getClientIP();
 
 // 频率限制：核心设置项 submit_tdk_rate_limit（次/分钟，0=不限制）
@@ -101,7 +113,6 @@ if (!$html && function_exists('curl_init')) {
         ],
     ]);
     $html = curl_exec($ch);
-    curl_close($ch);
 }
 
 if (!$html) {

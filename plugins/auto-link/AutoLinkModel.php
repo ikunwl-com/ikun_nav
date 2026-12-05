@@ -75,16 +75,24 @@ class AutoLinkModel
             ];
         }
 
-        // 8. 频率限制
+        // 8. 重复检测：已收录的不再重复收录；已发布的来访收录站再点回来则记一次来访
+        //    （这一步必须放在频率限制之前：老站回访只是更新一个时间戳，不该被“新增收录”的 3 次/6 小时限额挡住）
+        $existingSite = $this->findExistingSite($domain, $refererHost);
+        if ($existingSite) {
+            $siteId = (int)$existingSite['id'];
+            $source = (string)($existingSite['source'] ?? '');
+            $isAuto = in_array($source, ['auto', 'wormhole'], true);
+            if ($existingSite['status'] === 'published' && $isAuto && (new SiteModel())->touchVisit($siteId)) {
+                return ['success' => false, 'action' => 'revisit', 'message' => "二次友链来访，按最近来访排序(ID={$siteId})"];
+            }
+            return ['success' => false, 'action' => 'exists', 'message' => "已收录(ID={$siteId})"];
+        }
+
+        // 9. 频率限制：只挡“要抓对方页面、新增收录”的请求，避免同一域名反复触发外网抓取
         if (!Security::rateLimit("autolink:{$domain}", self::RATE_LIMIT_MAX, self::RATE_LIMIT_WINDOW)) {
             return ['success' => false, 'action' => 'rate_limited', 'message' => '频率限制'];
         }
 
-        // 9. 重复检测：已收录或待审核状态不重复收录
-        $existingSite = $this->findExistingSite($domain, $refererHost);
-        if ($existingSite) {
-            return ['success' => false, 'action' => 'exists', 'message' => "已收录(ID={$existingSite['id']})"];
-        }
 
         // 10. 抓取对方首页 HTML
         $html = $this->fetchPageHtml($referer);
@@ -115,15 +123,66 @@ class AutoLinkModel
     }
 
     /**
+     * 站点详情页（收录证书落地页）来访：把这次访问记到被访问的站头上
+     *
+     * 徽章/友链点进来的是「对应的收录页面」，来路可能是挂徽章的第三方站，
+     * 所以这里不看来路是谁、也不去收录它，只认页面上的这个站：
+     * 已收录的站直接上首页「自动收录」第一位。
+     * 只接受外站来路（本站内跳转、搜索引擎、直接打开不算），不限次数。
+     */
+    public function recordPageVisit(int $siteId): bool
+    {
+        if ($siteId <= 0) {
+            return false;
+        }
+        $referer = $_SERVER['HTTP_REFERER'] ?? '';
+        if ($referer === '') {
+            return false;
+        }
+        $domain = Security::extractDomain($referer);
+        if ($domain === '' || $this->isSelfDomain($domain)) {
+            return false;
+        }
+        if ($this->isSearchEngine($domain)) {
+            return false;
+        }
+        $ip = Security::getClientIP();
+        if ((new SiteModel())->touchVisit($siteId)) {
+            Logger::log('autolink', "站点页来访：ID={$siteId} 来路={$domain} IP={$ip}");
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 是否本站域名（同时比对 SITE_URL 与当前请求 Host，避免 CDN / 多域名访问时把站内跳转当成外站）
+     */
+    private function isSelfDomain(string $domain): bool
+    {
+        $domain = strtolower(preg_replace('/:\d+$/', '', $domain));
+        $domain = strtolower(preg_replace('/^www\./i', '', $domain));
+        if ($domain === '') {
+            return true;
+        }
+        if ($domain === strtolower(preg_replace('/^www\./i', '', $this->getSelfDomain()))) {
+            return true;
+        }
+        $host = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
+        $host = preg_replace('/:\d+$/', '', $host);
+        $host = strtolower(preg_replace('/^www\./i', '', $host));
+        return $host !== '' && $domain === $host;
+    }
+
+
+
+    /**
      * 获取本站域名
      */
     private function getSelfDomain(): string
     {
-        if (defined('SITE_URL')) {
-            $host = parse_url(SITE_URL, PHP_URL_HOST);
-            if ($host) {
-                return strtolower(preg_replace('/^www\./i', '', $host));
-            }
+        $host = parse_url(getSiteUrl(), PHP_URL_HOST);
+        if ($host) {
+            return strtolower(preg_replace('/^www\./i', '', $host));
         }
         $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
         return strtolower(preg_replace('/^www\./i', '', $host));
@@ -177,8 +236,14 @@ class AutoLinkModel
             $likeParams[] = '%//' . $h . '%';
         }
 
+        // 已发布的优先：二次来访只对 published 生效，同名 pending 不能把它顶掉
+        $select = 'id, status';
+        if (SiteModel::hasSource()) {
+            $select .= ', source';
+        }
+
         return Database::queryOne(
-            "SELECT id, status FROM {$tbl} WHERE (" . implode(' OR ', $likeClauses) . ") AND status IN ('published', 'pending') LIMIT 1",
+            "SELECT {$select} FROM {$tbl} WHERE (" . implode(' OR ', $likeClauses) . ") AND status IN ('published', 'pending') ORDER BY status = 'published' DESC LIMIT 1",
             $likeParams
         );
     }
@@ -243,7 +308,6 @@ class AutoLinkModel
                 CURLOPT_ENCODING       => '',
             ]);
             $html = curl_exec($ch);
-            curl_close($ch);
             return $html ?: '';
         }
 
@@ -353,12 +417,7 @@ class AutoLinkModel
      */
     private function getBaseUrl(): string
     {
-        if (defined('SITE_URL')) {
-            return rtrim(SITE_URL, '/');
-        }
-        $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        return $protocol . '://' . $host;
+        return getSiteUrl();
     }
 
     /**
@@ -409,10 +468,13 @@ class AutoLinkModel
                 'description' => Security::cleanString($tdk['description'] ?? '', 200),
                 'tags'        => json_encode($tags, JSON_UNESCAPED_UNICODE),
                 'status'      => $status,
+                'source'      => 'auto',
                 'submit_ip'   => Security::getClientIP(),
             ]);
 
             if ($siteId > 0) {
+                // 首次收录本身就是一次友链来访：记下来访时间，与二次来访同一套排序
+                $siteModel->touchVisit($siteId);
                 // 异步获取权重（非阻塞，失败不影响收录）
                 $this->fetchWeightAsync($siteId, $domain, $siteModel);
                 return ['success' => true, 'id' => $siteId];

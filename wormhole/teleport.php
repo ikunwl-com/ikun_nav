@@ -79,6 +79,7 @@ if (!empty($ref)) {
                 'url' => 'https://' . $domain,
                 'category_id' => $matchedCatId,
                 'status' => $wormholeNeedReview ? 'pending' : 'published',
+                'source' => 'wormhole',
                 'submit_ip' => Security::getClientIP(),
             ]);
             

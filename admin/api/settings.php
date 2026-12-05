@@ -204,7 +204,8 @@ if ($method === 'GET') {
         'success' => true,
         'data' => [
             'site_name'         => setting('site_name'),
-            'site_url'          => setting('site_url') ?: getCurrentSiteUrl(),
+            // 优先回显已保存的值；没有保存过就回显实际可访问地址（而不是 config 里可能过期的常量）
+            'site_url'          => setting('site_url') ?: getSiteUrl(),
             'site_slogan'       => setting('site_slogan'),
             'seo_title'         => setting('seo_title'),
             'seo_description'   => setting('seo_description'),

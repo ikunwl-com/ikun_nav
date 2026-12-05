@@ -1,0 +1,9 @@
+{
+  "name": "wapdh",
+  "title": "wapdh 文字导航",
+  "version": "1.0",
+  "author": "懒人导航",
+  "description": "纯文字极简导航：没有图标、没有图片、没有卡片，只有排版和链接。目录式分类索引、文字榜单、Unicode 条形趋势，纸色/墨色两套配色，单栏自适应手机。",
+  "preview": "",
+  "support": ["index", "category", "site", "search", "submit"]
+}

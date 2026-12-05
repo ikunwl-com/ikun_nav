@@ -38,8 +38,17 @@ foreach ($topClick as $s) {
     $fmtTop[] = ['id' => (int)$s['id'], 'name' => $s['name'], 'clicks' => (int)($s['clicks'] ?? 0)];
 }
 
+// 覆盖新程序后没跑 install/upgrade_v2.php 的旧库：缺少新版本的字段或表，仪表盘提示去升级
+// source（收录来源）2026-12-01 加入：缺它时首页「自动收录」没法只列来访收录，一并提示
+// last_visit_at（最近来访时间）2026-12-05 加入：缺它时二次友链来访无法排到第一
+$upgradeRequired = !SiteModel::hasPublishedAt()
+    || !SiteModel::hasSource()
+    || !SiteModel::hasLastVisitAt()
+    || !Database::queryOne('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [Database::table('api_keys')]);
+
 pearJson([
     'success' => true,
+    'upgradeRequired' => $upgradeRequired,
     'data'    => [
         'total'         => (int)($stats['total'] ?? 0),
         'published'     => (int)($stats['published'] ?? 0),

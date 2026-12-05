@@ -1,0 +1,9 @@
+{
+  "name": "ikun",
+  "title": "iKun 主题",
+  "version": "2.0",
+  "author": "懒人导航",
+  "description": "松石配色的收录站主题：左侧分类栏、分组搜索引擎、今日收录时间线、日/周/月榜带名次变化、站长推荐、友链墙、收录证书徽章；浅色和暗色，宽屏铺满，移动端分类抽屉和底部 Tab 栏",
+  "preview": "",
+  "support": ["index", "category", "site", "search", "submit"]
+}

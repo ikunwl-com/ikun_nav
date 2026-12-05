@@ -299,7 +299,7 @@ $docBase = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') 
         <table>
           <thead><tr><th>表名</th><th>说明</th></tr></thead>
           <tbody>
-            <tr><td><code>sites</code></td><td>站点主表：名称、URL、分类、br_pc/br_mobile/br_360/br_shenma 权重、状态、标签、提交者邮箱（submit_email，核心字段，notify 插件读取）等</td></tr>
+             <tr><td><code>sites</code></td><td>站点主表：名称、URL、分类、br_pc/br_mobile/br_360/br_shenma 权重、状态、标签、提交者邮箱（submit_email，核心字段，notify 插件读取）、最近来访时间（last_visit_at，首页「自动收录」按此排序）等</td></tr>
             <tr><td><code>categories</code></td><td>分类表：名称、slug、图标、排序、seo_title/seo_desc 等 SEO 字段</td></tr>
             <tr><td><code>settings</code></td><td>配置表：setting_key / setting_value 键值对，存储全站配置与插件配置</td></tr>
             <tr><td><code>site_features</code></td><td>推荐位关联表：全局推荐与分类推荐</td></tr>
@@ -1865,6 +1865,8 @@ Plugin::addFilter('module_styles', function ($css) {
         <h2>6.6 友链自动收录 (auto-link)</h2>
         <p>当用户从挂了本站友链的外站点击进入时，系统自动检测来路、验证回链、抓取 TDK、检查违禁词与黑名单，通过后自动收录。</p>
         <p><strong>工作流程</strong>：PHP 渲染页面时捕获 Referer → 过滤本站与搜索引擎 → 插件在 <code>after_footer</code> 钩子注入 JS，延迟 2 秒发送 <code>/api/?endpoint=auto-link&ref=xxx</code> → 后端 <code>AutoLinkModel::process()</code> 抓取对方首页验证回链、抓取 TDK、检查违禁词/黑名单/频率限制/重复域名 → 插入数据库。</p>
+        <p><strong>二次友链来访</strong>：已发布的来访收录站再次从友链点进来时，不重复收录，只记一次「最近来访」——首页「自动收录」按它倒序：谁最近来访谁排第一，下一次别人从友链进来就换位，不是永久锁定；被回访的格子直接显示来访日期（title 里同时给出收录日期）。老库没有 <code>sites.last_visit_at</code> 列时暂存到设置项 <code>autolink_last_visits</code>，不用跑升级也能生效。该区块只展示来源为 <code>auto</code> / <code>wormhole</code> 的站，手动投稿、后台添加不进入。</p>
+        <p><strong>收录证书（徽章）落地页</strong>：详情页生成的徽章链接指向该站自己的收录页（如 <code>/post/259.html</code>）。访客在别的站上点徽章进来时，当前就是该站的详情页，插件只把这次来访记到<strong>这个站</strong>头上（不按来路去收录挂徽章的站），首页「自动收录」随即把它排第一；站内跳转、搜索引擎来路和直接打开都不计，外站来路不限次数。</p>
         <p>配置项（后台插件管理页「友链收录」→ 管理，<code>/admin/plugin.php?p=auto-link</code>；键名统一 <code>plugin_auto-link_*</code>）：<code>plugin_auto-link_enable</code>（开关）、<code>plugin_auto-link_need_review</code>（是否需审核）、<code>plugin_auto-link_default_category</code>（默认分类）、<code>plugin_auto-link_banned_words</code>（违禁词）。</p>
         <table>
           <thead><tr><th>钩子</th><th>位置</th><th>说明</th></tr></thead>

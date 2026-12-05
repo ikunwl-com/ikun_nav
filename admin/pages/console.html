@@ -3,6 +3,7 @@
     <h2>仪表盘</h2>
     <span class="n-tip" id="dashTip">数据概览</span>
 </div>
+<div id="dashUpgrade"></div>
 <div class="n-stat-grid" id="dashStats"></div>
 <div class="n-card n-dash-shortcuts">
     <div class="n-card-hd">快捷操作</div>
@@ -58,6 +59,9 @@
     NAV.get(NAV.apiBase + '/stats.php').then(function (r) {
         if (!r || !r.success) { document.getElementById('dashStats').innerHTML = '<div class="n-card"><div class="n-card-bd n-empty">加载失败</div></div>'; return; }
         var d = r.data;
+        if (r.upgradeRequired) {
+            document.getElementById('dashUpgrade').innerHTML = '<div class="n-alert n-alert-warning" role="alert"><strong>数据库需要升级：</strong>程序已更新，但数据库结构还是旧版，部分新功能（收录时间、开放 API 密钥）暂不可用。请先备份数据库，再打开 <a href="/install/upgrade_v2.php" target="_blank" rel="noopener">升级检测</a> 执行一次。</div>';
+        }
         var F = NAV.chart.fmtNum;
         function stat(v, t, cls) {
             return '<div class="n-card n-stat"><span class="v" style="' + (cls || '') + '">' + v + '</span><span class="t">' + t + '</span></div>';

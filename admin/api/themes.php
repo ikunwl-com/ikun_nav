@@ -57,6 +57,18 @@ switch ($action) {
         }
         pearJson(['success' => false, 'message' => '主题切换失败']);
 
+    case 'theme_uninstall':
+        $themeName = Security::cleanString($_POST['theme_name'] ?? '', 50);
+        $confirm = $_POST['confirm'] ?? '';
+        if ($themeName === '' || $confirm !== 'yes') {
+            pearJson(['success' => false, 'message' => '卸载请求参数不完整']);
+        }
+        $result = Theme::uninstall($themeName);
+        if ($result['success']) {
+            Logger::log('admin_setting', "[Pear] 卸载主题 admin_id={$adminId} IP={$ip} theme={$themeName} cleared={$result['cleared_config']}");
+        }
+        pearJson($result);
+
     default:
         pearJson(['success' => false, 'message' => '未知操作'], 400);
 }

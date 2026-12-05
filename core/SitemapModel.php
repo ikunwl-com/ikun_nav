@@ -45,20 +45,15 @@ class SitemapModel
      */
     private static function getBaseUrl(): string
     {
-        $base = defined('SITE_URL') ? rtrim(SITE_URL, '/') : '';
-        if (empty($base)) {
-            $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-            $base = $protocol . '://' . $host;
-        }
-        return $base;
+        // 统一走核心取址函数，避免 sitemap 里混进 127.0.0.1 / localhost
+        return getSiteUrl();
     }
 
     /**
      * 将相对 URL 转为绝对 URL
      *
      * public 是为了给插件用：插件注册 sitemap_urls 钩子贡献自己的 URL 时，
-     * 需要和核心同一套基准地址算法（SITE_URL 优先，否则按当前请求推导），
+     * 需要和核心同一套基准地址算法（后台站点 URL → SITE_URL → 当前请求，且过滤回环地址），
      * 否则生成的 sitemap 里可能混进 localhost 之类的错误域名。
      */
     public static function absoluteUrl(string $relativeUrl): string

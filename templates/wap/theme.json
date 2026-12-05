@@ -1,0 +1,9 @@
+{
+  "name": "wap",
+  "title": "wap 手机导航",
+  "version": "1.0",
+  "author": "懒人导航",
+  "description": "老手机站风格：480px 窄屏白底、深蓝标题栏、带序号的文字链接列表配右箭头、方框按钮、底部「首页 上页 1/2 下页 尾页」分页。没有卡片没有圆角没有阴影，专门给手机看。",
+  "preview": "",
+  "support": ["index", "category", "site", "search", "submit"]
+}

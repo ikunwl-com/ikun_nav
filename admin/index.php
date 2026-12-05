@@ -36,7 +36,7 @@ $defaultRoute = isset($routes['console']) ? 'console' : array_key_first($routes)
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title><?= Security::e($siteName) ?> · 管理后台</title>
-<link rel="stylesheet" href="<?= PEAR_BASE ?>/css/app.css?v=<?php $c=__DIR__.'/css/app.css'; echo @filemtime($c) ?: time(); ?>">
+<link rel="stylesheet" href="/assets/admin/css/app.css?v=<?php $c=__DIR__.'/../assets/admin/css/app.css'; echo @filemtime($c) ?: time(); ?>">
 <script>if (window.self != window.top) { top.location.reload(); }</script>
 </head>
 <body>
@@ -60,7 +60,7 @@ window.NAV_CFG = {
 window.NAV_ROUTES = <?= json_encode($routes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
 window.NAV_DEFAULT_ROUTE = <?= json_encode($defaultRoute) ?>;
 </script>
-<script src="<?= PEAR_BASE ?>/js/app.js?v=<?php $c=__DIR__.'/js/app.js'; echo @filemtime($c) ?: time(); ?>"></script>
+<script src="/assets/admin/js/app.js?v=<?php $c=__DIR__.'/../assets/admin/js/app.js'; echo @filemtime($c) ?: time(); ?>"></script>
 <script>
 (function () {
     var routes = window.NAV_ROUTES || {};

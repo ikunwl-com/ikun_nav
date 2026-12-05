@@ -9,8 +9,9 @@ RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^([a-z0-9\-/]+)/?$ index.php?endpoint=$1 [QSA,L]
 
-# 安全：禁止直接访问其他 PHP 文件（仅允许 index.php 通过路由访问）
-<FilesMatch "^(?!index\.php$).*\.php$">
+# 安全：禁止直接访问其他 PHP 文件。tdk.php / rank.php 是提交页「自动获取」直接调用的，
+# 它们自己校验 CSRF 和收录开关，必须放行
+<FilesMatch "^(?!(index|tdk|rank)\.php$).*\.php$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

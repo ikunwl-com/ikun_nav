@@ -63,8 +63,8 @@ function api_wormhole_js(): void
     header('Content-Type: application/javascript; charset=utf-8');
     header('Access-Control-Allow-Origin: *');
 
-    $settings = (new SettingsModel())->loadAll();
-    $siteUrl  = rtrim($settings['site_url'] ?? 'https://site.ikunwl.com', '/');
+    // 统一走核心取址函数（后台站点 URL → SITE_URL → 当前请求，且过滤 127.0.0.1/localhost）
+    $siteUrl  = getSiteUrl();
 
     $apiUrl  = $siteUrl . '/api/?endpoint=wormhole-join';
     $dataUrl = $siteUrl . '/api/?endpoint=wormhole';
@@ -238,6 +238,7 @@ function api_wormhole_teleport(): void
                     'url' => 'https://' . $refDomain,
                     'category_id' => $matchedCatId,
                     'status' => $wormholeNeedReview ? 'pending' : 'published',
+                    'source' => 'wormhole',
                     'submit_ip' => Security::getClientIP(),
                 ]);
 
@@ -442,6 +443,7 @@ function api_wormhole_join(): void
             'url' => 'https://' . $domain,
             'category_id' => $catId,
             'status' => $wormholeNeedReview ? 'pending' : 'published',
+            'source' => 'wormhole',
             'submit_ip' => Security::getClientIP(),
         ]);
 

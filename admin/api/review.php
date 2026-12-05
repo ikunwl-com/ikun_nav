@@ -85,12 +85,15 @@ function submitEmailOf(int $id): string {
     return $row['submit_email'] ?? '';
 }
 
+// 旧库还没跑 upgrade_v2.php 时没有 published_at 列，审核照常可用，只是不记收录时间
+$pubSet = SiteModel::hasPublishedAt() ? ', published_at=COALESCE(published_at, NOW())' : '';
+
 switch ($action) {
     case 'approve':
         $id = Security::int($_POST['id'] ?? 0);
         if ($id <= 0) pearJson(['success' => false, 'message' => '参数错误']);
         $email = submitEmailOf($id);
-        Database::execute("UPDATE " . table('sites') . " SET status='published' WHERE id=?", [$id]);
+        Database::execute("UPDATE " . table('sites') . " SET status='published'{$pubSet} WHERE id=?", [$id]);
         Plugin::hook('site_approved', [['id' => $id, 'submit_email' => $email]]);
         Logger::log('admin_site', "[Pear] 审核通过 admin_id={$adminId} site_id={$id}");
         pearJson(['success' => true, 'message' => '审核通过，站点已发布']);
@@ -127,7 +130,7 @@ switch ($action) {
         $tags = Security::cleanTags($_POST['tags'] ?? '');
         $email = submitEmailOf($id);
         Database::execute(
-            "UPDATE " . table('sites') . " SET name=?, url=?, category_id=?, description=?, tags=?, status='published' WHERE id=?",
+            "UPDATE " . table('sites') . " SET name=?, url=?, category_id=?, description=?, tags=?, status='published'{$pubSet} WHERE id=?",
             [$name, $cleanUrl, $categoryId, $description, json_encode($tags, JSON_UNESCAPED_UNICODE), $id]
         );
         Plugin::hook('site_approved', [['id' => $id, 'submit_email' => $email]]);
@@ -147,7 +150,7 @@ switch ($action) {
         $placeholders = implode(',', array_fill(0, count($idList), '?'));
         $affected = 0;
         if ($batchAction === 'approve') {
-            Database::execute("UPDATE " . table('sites') . " SET status='published' WHERE id IN ($placeholders)", $idList);
+            Database::execute("UPDATE " . table('sites') . " SET status='published'{$pubSet} WHERE id IN ($placeholders)", $idList);
             foreach ($idList as $bid) {
                 Plugin::hook('site_approved', [['id' => $bid, 'submit_email' => submitEmailOf($bid)]]);
             }

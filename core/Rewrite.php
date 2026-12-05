@@ -249,7 +249,8 @@ class Rewrite
             return ['page' => 'sitemap', 'shard' => (int)$m[1]];
         }
 
-        $route = $_GET['route'] ?? 'home';
+        // GET 表单提交时浏览器会丢掉 action 里的 ?route=search，只剩 q
+        $route = $_GET['route'] ?? (isset($_GET['q']) ? 'search' : 'home');
         switch ($route) {
             case 'home':
             case '':
@@ -514,7 +515,8 @@ class Rewrite
                 $query[$k] = $v;
             }
         }
-        return '/index.php?' . http_build_query($query);
+        // 分页模板传 page=%d 作占位符，http_build_query 会把它编码成 %25d，renderPagination 就替换不到了
+        return str_replace('page=%25d', 'page=%d', '/index.php?' . http_build_query($query));
     }
 
     /** 伪静态 / index.php 模式 URL */

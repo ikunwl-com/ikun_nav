@@ -6,10 +6,10 @@ if (!isset($settings)) $settings = [];
 $urlCfg = Rewrite::getConfig();
 // chart.js 和 site.js（由页面模板注入）
 if (!isset($chartJs)) {
-    $chartJs = '<script src="/templates/default/js/chart.min.js"></script>';
+    $chartJs = '<script src="' . Theme::asset('js/chart.min.js') . '"></script>';
 }
 if (!isset($siteJs)) {
-    $siteJs = '<script src="/templates/default/js/site.js"></script>';
+    $siteJs = '<script src="' . Theme::asset('js/site.js') . '"></script>';
 }
 // 额外 head 内容（安全过滤）
 if (!isset($extraHead)) {

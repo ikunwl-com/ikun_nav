@@ -67,11 +67,14 @@ $expectedSchema = [
             'clicks_in' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '点入统计(排行榜用)'],
             'clicks_out' => ['type' => 'INT', 'null' => 'YES', 'default' => '0', 'comment' => '点出统计(排行榜用)'],
             'status' => ['type' => "ENUM('published','pending','rejected','offline')", 'null' => 'YES', 'default' => "'pending'", 'comment' => '状态'],
+            'source' => ['type' => 'VARCHAR(20)', 'null' => 'NO', 'default' => "''", 'comment' => '收录来源(manual=手动投稿/auto=友链来访/wormhole=虫洞联盟/admin=后台添加/api=开放接口)'],
             'submit_ip' => ['type' => 'VARCHAR(50)', 'null' => 'YES', 'default' => "''", 'comment' => '提交者IP'],
             'submit_email' => ['type' => 'VARCHAR(100)', 'null' => 'NO', 'default' => "''", 'comment' => '提交者邮箱(审核结果通知用)'],
             // 注：虫洞联盟的 wormhole_* 字段 2026-09-20 起随插件走，由 plugins/wormhole/schema.php
             // 声明、插件启用时自动添加，核心不再维护（这里删掉不会丢数据：本脚本的列清理是
             // 白名单模式，只删 $abandonedFields 里明确声明的字段）。
+            'published_at' => ['type' => 'TIMESTAMP', 'null' => 'YES', 'default' => 'NULL', 'comment' => '收录时间(首次审核通过)'],
+            'last_visit_at' => ['type' => 'TIMESTAMP', 'null' => 'YES', 'default' => 'NULL', 'comment' => '最近一次友链来访时间(首页自动收录按此排序)'],
             'created_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'comment' => '创建时间'],
             'updated_at' => ['type' => 'TIMESTAMP', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP', 'extra' => 'on update CURRENT_TIMESTAMP', 'comment' => '更新时间'],
         ],
@@ -325,27 +328,6 @@ $abandonedTables = ['admin_logs'];
 // 2026-09-19 由站长在库里发现：{prefix}vip_tier、{prefix}level_title。
 // 这里按「名字前缀是字面量 {prefix}」把它们清掉（正常表名不可能以 { 开头）。
 $literalPrefixTables = ['{prefix}vip_tier', '{prefix}level_title'];
-
-// 插件自建表命名统一：旧名 → 新名（新名 = 前缀 + 插件key + 表名）
-// 2026-09-20 起规范为「前缀_插件key[_表名]」，避免不同插件的自建表撞名（如两个插件都想叫 users）。
-// multiuser 是唯一有历史包袱的插件：它早期用了通用名，这里一次性改名。
-// ⚠️ 只登记「确实存在于线上老库」的旧名；改完代码后旧名应在全项目 grep 为 0 命中。
-$pluginTableRenames = [
-    'users'       => 'multiuser_users',
-    'user_meta'   => 'multiuser_user_meta',
-    'points_log'  => 'multiuser_points_log',
-    'coin_log'    => 'multiuser_coin_log',
-    'checkin'     => 'multiuser_checkin',
-    'follow'      => 'multiuser_follow',
-    'friend'      => 'multiuser_friend',
-    'favorite'    => 'multiuser_favorite',
-    'site_claim'  => 'multiuser_site_claim',
-    'verify_code' => 'multiuser_verify_code',
-    'pay_order'   => 'multiuser_pay_order',
-    'vip_tier'    => 'multiuser_vip_tier',
-    'level_title' => 'multiuser_level_title',
-];
-
 // 废弃的字段（只删除这些已知废弃字段，不删除任何其他字段）
 // 修复前版本会删除"不在 expectedSchema 中"的所有字段，这会导致用户自定义插件字段被误删
 // 现在改为白名单模式：只有明确声明为废弃的字段才会被删除
@@ -355,10 +337,10 @@ $abandonedFields = [
 ];
 
 // 期望的根目录文件
-$expectedRootFiles = ['config.php', 'index.php', 'go.php', 'ikun_nav.php', 'install.lock', '.gitignore', 'README.md'];
+ $expectedRootFiles = ['config.php', 'index.php', 'go.php', 'ikun_nav.php', 'install.lock', '.gitignore', 'README.md', 'LICENSE', '懒人导航使用文档.url', '懒人导航演示站.url'];
 
 // 期望的根目录子目录
-$expectedRootDirs = ['admin', 'api', 'assets', 'core', 'data', 'install', 'plugins', 'templates', 'wormhole', '.git', '.dumate', 'node_modules'];
+ $expectedRootDirs = ['admin', 'api', 'assets', 'core', 'data', 'install', 'plugins', 'templates', 'wormhole', '.git', '.workbuddy', 'appcenter-server'];
 
 // 垃圾文件扩展名
 $junkExtensions = ['bak', 'tmp', 'swp', 'old', 'orig', 'log'];
@@ -373,14 +355,10 @@ $junkFileNames = ['.DS_Store', 'Thumbs.db', 'desktop.ini', 'ehthumbs.db'];
 //
 // ⚠️ 维护约定：以后在 admin/ 或 core/ 下新增、改名、删除文件时，必须同步更新下面这份清单。
 $expectedCoreDirFiles = [
-    'admin' => [
-        'api_keys.php', 'bootstrap.php', 'captcha.php', 'categories.php', 'featured.php',
-        'feedback.php',
-        'friendlinks.php', 'index.php', 'login.php', 'logout.php', 'modules.php',
-        'plugin.php', 'plugins.php', 'review.php', 'settings.php', 'sites.php',
-        'stats.php', 'theme.php', 'themes.php', 'update.php', 'update_api.php',
-        'appcenter.php', 'appcenter_api.php',
-    ],
+     'admin' => [
+         'api', 'pages',          // 子目录：后台接口(admin/api/)与页面(admin/pages/)，程序代码，必须保留
+         'bootstrap.php', 'captcha.php', 'embed.php', 'index.php', 'login.php',
+     ],
     'core' => [
         'ApiKeyModel.php', 'ApiRoutes.php', 'AuthModel.php', 'BlacklistModel.php',
         'CategoryModel.php', 'Database.php', 'FeatureModel.php', 'FriendlinkModel.php',
@@ -425,7 +403,7 @@ function buildCreateTableSQL(string $tableName, array $schema): string {
 
         if (isset($def['default'])) {
             $default = $def['default'];
-            if ($default === 'NULL' || $default === 'CURRENT_TIMESTAMP' || str_starts_with($default, "'")) {
+            if ($default === 'NULL' || $default === 'CURRENT_TIMESTAMP' || 0 === strpos($default, "'")) {
                 $line .= " DEFAULT {$default}";
             } elseif ($default !== '' && $default !== 'auto_increment') {
                 $line .= " DEFAULT {$default}";
@@ -435,7 +413,7 @@ function buildCreateTableSQL(string $tableName, array $schema): string {
         if (!empty($def['extra']) && $def['extra'] === 'auto_increment') {
             $line .= ' AUTO_INCREMENT';
         }
-        if (!empty($def['extra']) && str_contains($def['extra'], 'on update CURRENT_TIMESTAMP')) {
+        if (!empty($def['extra']) && false !== strpos($def['extra'], 'on update CURRENT_TIMESTAMP')) {
             $line .= ' ON UPDATE CURRENT_TIMESTAMP';
         }
 
@@ -481,7 +459,7 @@ function buildAddColumnSQL(string $tableName, string $field, array $def, string 
 
     if (isset($def['default'])) {
         $default = $def['default'];
-        if ($default === 'NULL' || $default === 'CURRENT_TIMESTAMP' || str_starts_with($default, "'")) {
+        if ($default === 'NULL' || $default === 'CURRENT_TIMESTAMP' || 0 === strpos($default, "'")) {
             $line .= " DEFAULT {$default}";
         } elseif ($default !== '' && $default !== 'auto_increment') {
             $line .= " DEFAULT {$default}";
@@ -491,7 +469,7 @@ function buildAddColumnSQL(string $tableName, string $field, array $def, string 
     if (!empty($def['extra']) && $def['extra'] === 'auto_increment') {
         $line .= ' AUTO_INCREMENT';
     }
-    if (!empty($def['extra']) && str_contains($def['extra'], 'on update CURRENT_TIMESTAMP')) {
+    if (!empty($def['extra']) && false !== strpos($def['extra'], 'on update CURRENT_TIMESTAMP')) {
         $line .= ' ON UPDATE CURRENT_TIMESTAMP';
     }
 
@@ -644,166 +622,6 @@ function checkLiteralPrefixTables(array $tables): array {
             ];
         }
     }
-    return $items;
-}
-
-// ========== 检测函数：插件自建表命名统一（前缀_插件key[_表名]） ==========
-/**
- * 把插件早期「通用名」的自建表改名为带插件 key 的名字，避免插件之间撞名。
- *
- * 铁律（宁可停下报错，也绝不冒险删数据）：
- *   1. 守卫：只有「旧表存在 && 新表不存在」才动手；新表已存在 → 中止本表、写错误日志、绝不自动 DROP 旧表。
- *   2. 迁移：RENAME TABLE（原子操作，数据 / 索引 / 自增全部保留，秒级完成）。
- *   3. 核对：RENAME 前记旧表行数与自增当前值，RENAME 后逐项比对；**不一致就报错转人工，绝不删旧表**。
- *   4. 幂等：已迁移过的（旧表已不在）自动跳过，可反复跑不报错。
- *   5. 前置：先确认插件代码已是新版，否则**整段跳过** —— 见下面「代码版本守卫」。
- *
- * @param string $prefix 站点表前缀
- * @param array  $renames [旧名(不含前缀) => 新名(不含前缀)]
- */
-function migratePluginTables(string $prefix, array $renames): array {
-    $items = [];
-
-    // —— 代码版本守卫 ——
-    // 风险：本脚本和插件代码是分别上传的文件。若站长只更新了 upgrade_v2.php、插件仍是旧版，
-    // 那么插件代码还在按旧名读表 —— 这时把表改名等于把站搞挂（旧名没了，代码找不到表）。
-    // 所以先确认插件的 plugin.json 里已经写了新表名；没有就整段跳过，只提示先更新插件。
-    // 判据：插件声明的表名里有没有「插件key_」开头的（有 = 已换成新式命名的新版代码）。
-    // 旧版 multiuser 声明的是 users / user_meta … 这类通用名，一律不带 multiuser_ 前缀。
-    $pluginKey = explode('_', (string)reset($renames))[0] ?? '';
-    $jsonFile  = dirname(__DIR__) . '/plugins/' . $pluginKey . '/plugin.json';
-    $declared  = [];
-    if (is_file($jsonFile)) {
-        $info = json_decode((string)file_get_contents($jsonFile), true);
-        $declared = is_array($info['tables'] ?? null) ? $info['tables'] : [];
-    }
-    $codeUpdated = false;
-    foreach ($declared as $t) {
-        if (strpos((string)$t, $pluginKey . '_') === 0) {
-            $codeUpdated = true;
-            break;
-        }
-    }
-    if (!$codeUpdated) {
-        $items[] = [
-            'category' => '插件表命名统一',
-            'name'     => '代码版本守卫',
-            'status'   => 'warning',
-            'detail'   => "插件 {$pluginKey} 的代码还没更新到新版（plugin.json 里没有新表名），已跳过整段迁移。"
-                        . '请先把 plugins/' . $pluginKey . ' 整个目录更新到新版，再回来跑一次升级。'
-                        . '（否则把表改了名、代码却还按旧名读，前台会直接报错）',
-        ];
-        return $items;
-    }
-
-    $tableExists = function (string $full): bool {
-        return (bool) Database::queryOne(
-            "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
-            [$full]
-        );
-    };
-    /** 自增当前值；表无自增列时返回 null */
-    $autoInc = function (string $full): ?int {
-        $row = Database::queryOne(
-            "SELECT AUTO_INCREMENT AS ai FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
-            [$full]
-        );
-        return ($row && $row['ai'] !== null) ? (int)$row['ai'] : null;
-    };
-
-    foreach ($renames as $old => $new) {
-        $oldFull = $prefix . $old;
-        $newFull = $prefix . $new;
-        try {
-            if (!$tableExists($oldFull)) {
-                // 旧表不在：全新安装，或本次/往次已迁移过 —— 都属于正常
-                $items[] = [
-                    'category' => '插件表命名统一',
-                    'name'     => $oldFull,
-                    'status'   => 'ok',
-                    'detail'   => '旧表不存在（全新安装或已迁移过），跳过',
-                ];
-                continue;
-            }
-
-            if ($tableExists($newFull)) {
-                // 新旧同时在：说明上次执行到一半，或有人在改名后手工建了旧表。
-                // 这种情况无法判断哪边是权威数据 —— 停手报警，交人工。
-                Logger::log('upgrade_error', "插件表命名统一中止：{$oldFull} 与 {$newFull} 同时存在，请人工核对后再处理（脚本绝不自动删表）");
-                $items[] = [
-                    'category' => '插件表命名统一',
-                    'name'     => $oldFull,
-                    'status'   => 'error',
-                    'detail'   => "新旧表同时存在（{$oldFull} / {$newFull}），已中止本表迁移，请人工核对（不会自动删任何表）",
-                ];
-                continue;
-            }
-
-            // —— 迁移前基线 ——
-            $oldCount = (int) Database::scalar("SELECT COUNT(*) FROM `{$oldFull}`");
-            $oldAi    = $autoInc($oldFull);
-
-            Database::execute("RENAME TABLE `{$oldFull}` TO `{$newFull}`");
-
-            // —— 迁移后严格核对（RENAME 是原子的，理论上必然一致；不一致说明环境异常，立即转人工）——
-            $newCount = (int) Database::scalar("SELECT COUNT(*) FROM `{$newFull}`");
-            $newAi    = $autoInc($newFull);
-
-            if ($newCount !== $oldCount) {
-                Logger::log('upgrade_error', "插件表命名统一核对失败：{$oldFull} → {$newFull} 行数 {$oldCount} ≠ {$newCount}，请从备份恢复");
-                $items[] = [
-                    'category' => '插件表命名统一',
-                    'name'     => $oldFull,
-                    'status'   => 'error',
-                    'detail'   => "已改名为 {$newFull}，但行数核对失败（旧 {$oldCount} / 新 {$newCount}），请立即从备份核对",
-                ];
-                continue;
-            }
-            if ($oldAi !== null && $newAi !== null && $oldAi !== $newAi) {
-                Logger::log('upgrade_error', "插件表命名统一核对失败：{$oldFull} → {$newFull} 自增值 {$oldAi} ≠ {$newAi}");
-                $items[] = [
-                    'category' => '插件表命名统一',
-                    'name'     => $oldFull,
-                    'status'   => 'error',
-                    'detail'   => "已改名为 {$newFull}，但自增当前值核对失败（旧 {$oldAi} / 新 {$newAi}），请立即从备份核对",
-                ];
-                continue;
-            }
-
-            Logger::log('upgrade_tool', "插件表命名统一：{$oldFull} → {$newFull}（{$newCount} 行，核对一致）");
-            $items[] = [
-                'category' => '插件表命名统一',
-                'name'     => $oldFull,
-                'status'   => 'fixed',
-                'detail'   => "已改名为 {$newFull}（{$newCount} 行，行数与自增核对一致）",
-            ];
-        } catch (Throwable $e) {
-            Logger::log('upgrade_error', "插件表命名统一异常：{$oldFull} → {$newFull}，" . $e->getMessage());
-            $items[] = [
-                'category' => '插件表命名统一',
-                'name'     => $oldFull,
-                'status'   => 'error',
-                'detail'   => '迁移异常：' . $e->getMessage(),
-            ];
-        }
-    }
-
-    // 总体校验：旧名在库里应 0 残留
-    $leftover = [];
-    foreach (array_keys($renames) as $old) {
-        if ($tableExists($prefix . $old)) {
-            $leftover[] = $prefix . $old;
-        }
-    }
-    $items[] = [
-        'category' => '插件表命名统一',
-        'name'     => '旧名残留总检',
-        'status'   => $leftover ? 'error' : 'ok',
-        'detail'   => $leftover
-            ? '仍有旧名表残留：' . implode('、', $leftover) . '（请人工处理，脚本不会自动删除）'
-            : '13 张旧名表在库中 0 残留',
-    ];
-
     return $items;
 }
 
@@ -1099,10 +917,10 @@ function checkLogPermissions(): array {
         $changed = false;
         $g = ($gid === false ? 0 : (int)$gid);
         if (@fileowner($dir) !== $uid) {
-            if (@chown($dir, $uid)) $changed = true;
-            if ($g > 0 && @chgrp($dir, $g)) $changed = true;
+            if (function_exists('chown') && @chown($dir, $uid)) $changed = true;
+            if ($g > 0 && function_exists('chgrp') && @chgrp($dir, $g)) $changed = true;
         }
-        @chmod($dir, 0755);
+        if (function_exists('chmod')) @chmod($dir, 0755);
         $fOwner = @fileowner($dir);
         if ($fOwner !== $uid) {
             $bad[] = basename($dir) . '（属主 ' . _logOwnerName($dir) . '）';
@@ -1112,10 +930,10 @@ function checkLogPermissions(): array {
         // 目录里的日志文件也要能被 web 用户追加
         foreach ((array)glob($dir . '/*') as $f) {
             if (@fileowner($f) !== $uid) {
-                @chown($f, $uid);
-                if ($g > 0) @chgrp($f, $g);
+                if (function_exists('chown')) @chown($f, $uid);
+                if ($g > 0 && function_exists('chgrp')) @chgrp($f, $g);
             }
-            @chmod($f, 0644);
+            if (function_exists('chmod')) @chmod($f, 0644);
         }
     }
 
@@ -1338,16 +1156,21 @@ function checkCoreDirFiles(array $expectedFiles, array $deprecatedFiles = []): a
                     continue;
                 }
 
-                // 子目录：这两个目录下不应存在子目录，整体删除
-                if ($entry->isDir()) {
-                    if (deleteDirectoryRecursive($entry->getPathname())) {
-                        $removed[] = $name . '/';
-                    } else {
-                        $failed[] = $name . '/';
-                    }
-                    continue;
-                }
 
+ 
+                 // 子目录：白名单内的目录（如 admin/api、admin/pages）是程序代码，整体保留；
+                 // 白名单外的子目录（旧版遗留目录）整体删除。
+                 if ($entry->isDir()) {
+                     if (isset($allowedMap[strtolower($name)])) {
+                         continue; // 保留整个子目录（内部文件由程序迭代维护，不做深度清理）
+                     }
+                     if (deleteDirectoryRecursive($entry->getPathname())) {
+                         $removed[] = $name . '/';
+                     } else {
+                         $failed[] = $name . '/';
+                     }
+                     continue;
+                 }
                 // 白名单内：保留
                 if (isset($allowedMap[strtolower($name)])) {
                     continue;
@@ -1510,6 +1333,34 @@ function checkCoreTables(array $expectedSchema, string $prefix, array $abandoned
                     }
                 }
                 $prevField = $field;
+            }
+
+            // published_at 是后加的字段：存量已发布站点没有审核通过时间，用提交时间回填
+            if ($table === 'sites') {
+                try {
+                    $filled = Database::execute("UPDATE `{$fullName}` SET published_at = created_at WHERE status = 'published' AND published_at IS NULL");
+                    if ($filled > 0) {
+                        $addedFields[] = "published_at回填{$filled}条";
+                    }
+                } catch (Throwable $e) {
+                    $errors[] = '回填 published_at 失败: ' . $e->getMessage();
+                }
+            }
+
+            // source（收录来源）刚加上来时，存量数据全是空串，只能按提交信息粗回填一次：
+            //   有提交邮箱 → 手动投稿（投稿表单邮箱必填）
+            //   没邮箱但记了提交 IP → 友链来访 / 虫洞联盟自动创建（两者都会写 submit_ip）
+            //   两者都没有 → 后台手动添加，留空不排在自动收录里
+            if ($table === 'sites' && in_array('source', $addedFields, true)) {
+                try {
+                    $manual = Database::execute("UPDATE `{$fullName}` SET source = 'manual' WHERE source = '' AND submit_email <> ''");
+                    $auto   = Database::execute("UPDATE `{$fullName}` SET source = 'auto' WHERE source = '' AND submit_ip <> ''");
+                    if ($manual > 0 || $auto > 0) {
+                        $addedFields[] = "source回填 手动{$manual}条/自动{$auto}条";
+                    }
+                } catch (Throwable $e) {
+                    $errors[] = '回填 source 失败: ' . $e->getMessage();
+                }
             }
 
             // 删除废弃字段（白名单模式：只删除明确声明为废弃的字段，不删除任何不在预期列表中的其他字段）
@@ -1705,7 +1556,7 @@ function checkPluginTables(): array {
             // 判断是否有错误
             $hasError = false;
             foreach ($issues as $issue) {
-                if (str_contains($issue, '失败')) {
+                if (false !== strpos($issue, '失败')) {
                     $hasError = true;
                     break;
                 }
@@ -1762,10 +1613,10 @@ function checkOrphanSettings(): array {
             if ($key === '') {
                 continue;
             }
-            if (str_starts_with($key, 'plugin_')) {
+            if (0 === strpos($key, 'plugin_')) {
                 $known = false;
                 foreach ($pluginNames as $pname => $_) {
-                    if (str_starts_with($key, 'plugin_' . $pname . '_')) {
+                    if (0 === strpos($key, 'plugin_' . $pname . '_')) {
                         $known = true;
                         break;
                     }
@@ -1774,10 +1625,10 @@ function checkOrphanSettings(): array {
                     $name = preg_match('/^plugin_([^_]+)/', $key, $m) ? $m[1] : substr($key, 7);
                     $orphans['plugin_' . $name . '_*'][] = $key;
                 }
-            } elseif (str_starts_with($key, 'theme_')) {
+            } elseif (0 === strpos($key, 'theme_')) {
                 $known = false;
                 foreach ($themeNames as $tname => $_) {
-                    if (str_starts_with($key, 'theme_' . $tname . '_')) {
+                    if (0 === strpos($key, 'theme_' . $tname . '_')) {
                         $known = true;
                         break;
                     }
@@ -2158,11 +2009,31 @@ function checkLocalFiles(array $expectedRootFiles, array $expectedRootDirs, arra
             'status' => 'warning',
             'detail' => '发现多余文件: ' . implode(', ', $extraRootFiles),
         ];
-    }
+     }
+ 
+     // 1.5 根目录多余的子目录（仅报告、不自动删除）
+     $extraRootDirs = [];
+     foreach ($rootDirs as $dir) {
+         if ($dir[0] === '.') {
+             continue; // 隐藏目录（.git 等）属配置，不报警
+         }
+         if (!in_array($dir, $expectedRootDirs)) {
+             $extraRootDirs[] = $dir;
+         }
+     }
+     if (!empty($extraRootDirs)) {
+         $items[] = [
+             'category' => '本地文件检测',
+             'name' => '根目录子目录检查',
+             'status' => 'warning',
+             'detail' => '发现多余子目录: ' . implode(', ', $extraRootDirs),
+         ];
+     }
 
     // 2. 递归扫描垃圾文件
     $junkFiles = [];
-    $skipDirs = ['.git', 'node_modules', '.dumate'];
+    // 扫到就直接删除，所以站点运行数据（data/：日志、备份）和第三方插件/主题目录一律跳过
+     $skipDirs = ['.git', '.workbuddy', 'node_modules', 'data', 'plugins', 'templates', 'appcenter-server'];
     scanJunkFiles($projectRoot, $junkExtensions, $junkFileNames, $skipDirs, $junkFiles, $projectRoot);
 
     if (empty($junkFiles)) {
@@ -2172,19 +2043,31 @@ function checkLocalFiles(array $expectedRootFiles, array $expectedRootDirs, arra
             'status' => 'ok',
             'detail' => '未发现临时文件和垃圾文件',
         ];
-    } else {
-        $displayFiles = array_slice($junkFiles, 0, 5);
-        $detail = implode(', ', $displayFiles);
-        if (count($junkFiles) > 5) {
-            $detail .= ' 等共 ' . count($junkFiles) . ' 个文件';
-        }
-        $items[] = [
-            'category' => '本地文件检测',
-            'name' => '临时/垃圾文件扫描',
-            'status' => 'warning',
-            'detail' => $detail,
-        ];
-    }
+     } else {
+         // 垃圾文件直接删除
+         $deleted = 0;
+         $failed = [];
+         foreach ($junkFiles as $rel) {
+             $abs = $projectRoot . DIRECTORY_SEPARATOR . $rel;
+             if (@unlink($abs)) {
+                 $deleted++;
+             } else {
+                 $failed[] = $rel;
+             }
+         }
+         $displayFiles = array_slice($junkFiles, 0, 5);
+         $detail = '已删除 ' . $deleted . ' 个垃圾文件：' . implode(', ', $displayFiles)
+                 . (count($junkFiles) > 5 ? ' 等共 ' . count($junkFiles) . ' 个' : '');
+         if (!empty($failed)) {
+             $detail .= '；删除失败（请检查权限手动删）：' . implode(', ', array_slice($failed, 0, 5));
+         }
+         $items[] = [
+             'category' => '本地文件检测',
+             'name' => '临时/垃圾文件扫描',
+             'status' => $deleted > 0 ? 'fixed' : 'error',
+             'detail' => $detail,
+         ];
+     }
 
     // 3. 检查调试/测试文件
     $debugFiles = [];
@@ -2197,14 +2080,30 @@ function checkLocalFiles(array $expectedRootFiles, array $expectedRootDirs, arra
             'status' => 'ok',
             'detail' => '未发现调试或测试文件',
         ];
-    } else {
-        $items[] = [
-            'category' => '本地文件检测',
-            'name' => '调试/测试文件检查',
-            'status' => 'warning',
-            'detail' => implode(', ', array_slice($debugFiles, 0, 5)) . (count($debugFiles) > 5 ? ' 等共 ' . count($debugFiles) . ' 个' : ''),
-        ];
-    }
+     } else {
+         // 调试/测试文件直接删除
+         $deleted = 0;
+         $failed = [];
+         foreach ($debugFiles as $rel) {
+             $abs = $projectRoot . DIRECTORY_SEPARATOR . $rel;
+             if (@unlink($abs)) {
+                 $deleted++;
+             } else {
+                 $failed[] = $rel;
+             }
+         }
+         $detail = '已删除 ' . $deleted . ' 个调试/测试文件：' . implode(', ', array_slice($debugFiles, 0, 5))
+                 . (count($debugFiles) > 5 ? ' 等共 ' . count($debugFiles) . ' 个' : '');
+         if (!empty($failed)) {
+             $detail .= '；删除失败（请检查权限手动删）：' . implode(', ', array_slice($failed, 0, 5));
+         }
+         $items[] = [
+             'category' => '本地文件检测',
+             'name' => '调试/测试文件检查',
+             'status' => $deleted > 0 ? 'fixed' : 'error',
+             'detail' => $detail,
+         ];
+     }
 
     // 4. 废弃后台/核心文件由 checkCoreDirFiles() 统一清理（白名单比对 + 直接删除），此处不再重复检测
 
@@ -2549,11 +2448,6 @@ if ($checkDb) {
 
     // 名字里带字面量 {prefix} 的错表清理（插件把 {prefix} 直接写进 CREATE 语句导致）
     $checkItems = array_merge($checkItems, checkLiteralPrefixTables($literalPrefixTables));
-
-    // 插件自建表命名统一（旧通用名 → 前缀_插件key_表名）
-    // ⚠️ 必须排在「插件表检测」之前：那边会按新 schema 建新表，先建了新表这里就会判定「新旧同时存在」而中止。
-    $checkItems = array_merge($checkItems, migratePluginTables($prefix, $pluginTableRenames));
-
     // 核心表检测
     $checkItems = array_merge($checkItems, checkCoreTables($expectedSchema, $prefix, $abandonedFields));
 
@@ -2604,7 +2498,6 @@ foreach ($checkItems as $item) {
         case 'error': $errorCount++; break;
     }
 }
-$totalCount = count($checkItems);
 
 // 按分类分组
 $categories = [];
@@ -2614,6 +2507,42 @@ foreach ($checkItems as $item) {
         $categories[$cat] = [];
     }
     $categories[$cat][] = $item;
+}
+
+// 合并小分类
+$mergedCatName = '数据库与插件清理';
+$mergeSources = ['废弃插件清理', '应用中心配置迁移', '收录配置迁移', '废弃表清理', '误建表清理', '多余配置清理', '配置键迁移'];
+$hasMerged = isset($categories[$mergedCatName]);
+if (!$hasMerged) {
+    foreach ($mergeSources as $src) {
+        if (isset($categories[$src])) { $hasMerged = true; break; }
+    }
+}
+if ($hasMerged) {
+    $merged = $categories[$mergedCatName] ?? [];
+    foreach ($mergeSources as $src) {
+        if (isset($categories[$src])) {
+            $merged = array_merge($merged, $categories[$src]);
+            unset($categories[$src]);
+        }
+    }
+    $categories[$mergedCatName] = $merged;
+}
+
+// 计算实际渲染行数（全 ok 的分类折叠为 1 行，非 ok 的分类只显示非 ok 项）
+$totalCount = 0;
+foreach ($categories as $catItems) {
+    $allOk = true;
+    foreach ($catItems as $item) {
+        if ($item['status'] !== 'ok') { $allOk = false; break; }
+    }
+    if ($allOk) {
+        $totalCount++;
+    } else {
+        foreach ($catItems as $item) {
+            if ($item['status'] !== 'ok') $totalCount++;
+        }
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -2729,9 +2658,21 @@ foreach ($checkItems as $item) {
                 <span class="label">检测日志</span>
             </div>
             <div class="terminal-body" id="terminalBody">
-                <?php foreach ($categories as $catName => $catItems): ?>
+                <?php foreach ($categories as $catName => $catItems):
+                    $allOk = true;
+                    foreach ($catItems as $item) {
+                        if ($item['status'] !== 'ok') { $allOk = false; break; }
+                    }
+                ?>
+                <?php if ($allOk): ?>
+                <div class="check-row" data-status="ok" data-detail="">
+                    <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
+                    <span class="name"><?= htmlspecialchars($catName) ?> ✓ 全部正常</span>
+                </div>
+                <?php else: ?>
                 <div class="check-category"><?= htmlspecialchars($catName) ?></div>
                 <?php foreach ($catItems as $item): ?>
+                <?php if ($item['status'] === 'ok') continue; ?>
                 <div class="check-row" data-status="<?= $item['status'] ?>" data-detail="<?= htmlspecialchars($item['detail']) ?>">
                     <span class="status-icon checking"><i class="ti ti-loader ti-spin"></i></span>
                     <span class="name"><?= htmlspecialchars($item['name']) ?></span>
@@ -2740,6 +2681,7 @@ foreach ($checkItems as $item) {
                     <?php endif; ?>
                 </div>
                 <?php endforeach; ?>
+                <?php endif; ?>
                 <?php endforeach; ?>
             </div>
         </div>

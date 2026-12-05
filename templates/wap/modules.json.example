@@ -1,0 +1,18 @@
+[
+  {
+    "ident": "wap_notice",
+    "name": "站内公告",
+    "type": "html",
+    "sort_order": 1,
+    "status": 1,
+    "config": { "html": "<p>本站为手机版导航，只收能打开的站。投稿请点导航条「投稿」。</p>" }
+  },
+  {
+    "ident": "wap_friend_links",
+    "name": "友情链接",
+    "type": "friendlink",
+    "sort_order": 2,
+    "status": 1,
+    "config": { "limit": 30 }
+  }
+]

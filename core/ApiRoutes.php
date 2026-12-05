@@ -31,6 +31,7 @@ class ApiRoutes
             'rate'        => ['POST', 'api_rate',         true],
             'feedback'    => ['POST', 'api_feedback',     true],
             'go-event'    => ['GET',  'api_go_event'],
+            'badge'       => ['GET',  'api_badge'],
         ];
     }
 }

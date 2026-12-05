@@ -33,6 +33,7 @@
             } else {
                 ft.push('<span class="n-spacer"></span>');
                 ft.push('<button class="n-btn n-btn-sm n-btn-primary" data-use="' + NAV.esc(t.name) + '">启用</button>');
+                if (t.name !== 'default') ft.push('<button class="n-btn n-btn-sm n-btn-danger-soft" data-uninstall="' + NAV.esc(t.name) + '">卸载</button>');
             }
             card.innerHTML = shot +
                 '<div class="n-tcard-bd">' +
@@ -57,6 +58,18 @@
                 if (b.dataset.set) {
                     b.onclick = function () {
                         location.href = NAV.base + '/embed.php?name=' + encodeURIComponent(t.name) + '&frame=' + encodeURIComponent('theme-' + t.name);
+                    };
+                }
+                if (b.dataset.uninstall) {
+                    b.onclick = function () {
+                        NAV.confirm({ title: '卸载主题', message: '确定卸载主题「' + t.title + '」？此操作将删除主题目录及配置，不可恢复。', okText: '卸载', danger: true }, function () {
+                            b.disabled = true;
+                            NAV.post(NAV.apiBase + '/themes.php', { action: 'theme_uninstall', theme_name: t.name, confirm: 'yes' }).then(function (r) {
+                                b.disabled = false;
+                                if (r && r.success) { NAV.toast(r.message || '已卸载'); load(); }
+                                else NAV.toast((r && r.message) || '卸载失败', 'error');
+                            }).catch(function () { b.disabled = false; });
+                        });
                     };
                 }
             });

@@ -243,7 +243,13 @@ class Theme
     /** 获取主题资源目录（CSS/JS/图片） */
     public static function asset(string $file): string
     {
-        return '/templates/' . self::current() . '/' . $file;
+        $rel  = '/templates/' . self::current() . '/' . $file;
+        $path = self::$baseDir . '/' . self::current() . '/' . $file;
+        // 带上文件修改时间做版本号：改完 CSS/JS 上传后浏览器不会继续吃旧缓存
+        if (is_file($path)) {
+            $rel .= '?v=' . filemtime($path);
+        }
+        return $rel;
     }
 
     /** 加载模板片段（layout partial），如 header/footer */
@@ -305,5 +311,100 @@ class Theme
     public static function hasSettingsPage(string $name): bool
     {
         return is_file(self::$baseDir . '/' . $name . '/admin.php');
+    }
+
+    /**
+     * 卸载主题：删除主题目录及该主题的配置项
+     *
+     * 安全约束：
+     *   1. 不能卸载 default 主题（系统保底）
+     *   2. 不能卸载当前正在使用的主题
+     *   3. 目录必须在 templates/ 之内（realpath 前缀比对）
+     *   4. 目录里必须有 theme.json（确认是主题目录）
+     *
+     * @param string $name 主题目录名
+     * @return array ['success' => bool, 'message' => string, 'deleted_dir' => bool, 'cleared_config' => int]
+     */
+    public static function uninstall(string $name): array
+    {
+        // 白名单先行：否则 default/、./default，或 Windows 上的 DEFAULT 都能绕过下面的保护删掉默认/当前主题
+        if (!preg_match('/^[a-z0-9_-]+$/', $name)) {
+            return ['success' => false, 'message' => '主题名不合法'];
+        }
+        if ($name === 'default') {
+            return ['success' => false, 'message' => 'default 是系统默认主题，不允许卸载'];
+        }
+        if (strcasecmp($name, self::current()) === 0) {
+            return ['success' => false, 'message' => '正在使用中的主题无法卸载，请先切换到其他主题'];
+        }
+        if (!self::exists($name)) {
+            return ['success' => false, 'message' => '主题不存在'];
+        }
+
+        $dir = self::$baseDir . '/' . $name;
+        $realDir  = realpath($dir);
+        $realBase = realpath(self::$baseDir);
+        if ($realDir === false || $realBase === false
+            || strpos($realDir . DIRECTORY_SEPARATOR, $realBase . DIRECTORY_SEPARATOR) !== 0
+            || !is_file($realDir . '/theme.json')) {
+            return ['success' => false, 'message' => '路径校验未通过，拒绝删除'];
+        }
+
+        // 递归删除主题目录
+        $deleted = self::removeDirRecursive($realDir);
+
+        // 清除该主题的配置项（theme_{name}_*）
+        $cleared = 0;
+        try {
+            $settings = new SettingsModel();
+            $settingsTbl = Database::table('settings');
+            $pattern = 'theme_' . addcslashes($name, '\\_%') . '\\_%';
+            $rows = Database::query(
+                "SELECT setting_key FROM {$settingsTbl} WHERE setting_key LIKE ?",
+                [$pattern]
+            );
+            foreach ($rows as $row) {
+                $settings->delete($row['setting_key']);
+                $cleared++;
+            }
+        } catch (Throwable $e) {
+            if (class_exists('Logger')) {
+                Logger::log('plugin_error', "卸载主题清配置失败: {$name} - " . $e->getMessage());
+            }
+        }
+
+        return [
+            'success'       => $deleted,
+            'message'       => $deleted ? "主题「{$name}」已卸载" . ($cleared > 0 ? "，清除 {$cleared} 项配置" : '') : '主题目录删除失败',
+            'deleted_dir'   => $deleted,
+            'cleared_config' => $cleared,
+        ];
+    }
+
+    /** 递归删除目录（不跟随符号链接） */
+    private static function removeDirRecursive(string $dir): bool
+    {
+        if (!is_dir($dir)) {
+            return false;
+        }
+        $ok = true;
+        $items = @scandir($dir);
+        if ($items === false) {
+            return false;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $path = $dir . DIRECTORY_SEPARATOR . $item;
+            if (is_link($path)) {
+                $ok = @unlink($path) && $ok;
+            } elseif (is_dir($path)) {
+                $ok = self::removeDirRecursive($path) && $ok;
+            } else {
+                $ok = @unlink($path) && $ok;
+            }
+        }
+        return @rmdir($dir) && $ok;
     }
 }

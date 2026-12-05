@@ -37,8 +37,9 @@ $seoDesc = '虫洞联盟是一个站点互推机制，加入后你的站点会�
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="description" content="<?= Security::eAttr($seoDesc) ?>">
 <title><?= Security::e($seoTitle) ?></title>
-<link rel="stylesheet" href="<?= Security::safeUrl($siteUrl) ?>/assets/css/tabler-icons.css">
-<link rel="stylesheet" href="<?= Security::safeUrl($siteUrl) ?>/wormhole/css/wormhole.css">
+<!-- 站点内资源用根相对路径：不依赖 SITE_URL，本地/线上/子域绑定都不会带上回环地址 -->
+<link rel="stylesheet" href="/assets/css/tabler-icons.css">
+<link rel="stylesheet" href="/wormhole/css/wormhole.css">
 </head>
 <body>
 

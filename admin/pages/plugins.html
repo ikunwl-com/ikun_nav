@@ -35,13 +35,12 @@
             ft.push(p.enabled
                 ? '<button class="n-btn n-btn-sm" data-disable>停用</button>'
                 : '<button class="n-btn n-btn-sm n-btn-primary" data-enable>启用</button>');
-            if (!p.builtin) ft.push('<button class="n-btn n-btn-sm n-btn-danger-soft" data-uninstall>卸载</button>');
+            if (!p.enabled) ft.push('<button class="n-btn n-btn-sm n-btn-danger-soft" data-uninstall>卸载</button>');
 
             card.innerHTML =
                 '<div class="n-tcard-bd">' +
                 '<div class="t">' + NAV.esc(p.title) +
-                    '<span class="n-badge ' + (p.enabled ? 'n-badge-green' : 'n-badge-gray') + '">' + (p.enabled ? '启用' : '停用') + '</span>' +
-                    (p.builtin ? '<span class="n-badge n-badge-blue">内置</span>' : '') + '</div>' +
+                    '<span class="n-badge ' + (p.enabled ? 'n-badge-green' : 'n-badge-gray') + '">' + (p.enabled ? '启用' : '停用') + '</span>' + '</div>' +
                 '<div class="d">' + NAV.esc(p.description || '暂无描述') + '</div>' +
                 '<div class="m">v' + NAV.esc(p.version || '1.0') + (p.author ? ' · ' + NAV.esc(p.author) : '') + '</div>' +
                 '</div>' +
